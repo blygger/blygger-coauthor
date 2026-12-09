@@ -71,7 +71,7 @@ if [ -n "$BLYG_REPO" ]; then
   if [ ! -d "$ROOT/blyg/.git" ]; then
     if ! as_coauthor git clone --quiet "$alias_url" "$ROOT/blyg"; then
       echo "Add this public key to $BLYG_REPO as a READ-ONLY deploy key, then run again:"
-      cat "$key.pub"
+      sudo cat "$key.pub"
       exit 2
     fi
   else
@@ -79,7 +79,7 @@ if [ -n "$BLYG_REPO" ]; then
   fi
 else
   echo "BLYG_REPO not set: skipping the blyg folder. Its deploy key is:"
-  cat "$key.pub"
+  sudo cat "$key.pub"
 fi
 
 # 5. The environment file: created empty if absent, never overwritten.
