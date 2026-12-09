@@ -140,6 +140,34 @@ The CLI is part of the reference package and runs on the owner's machines:
   - commits and pushes the folder
 - `coauthor status`, `coauthor revise <job> "…"` and `coauthor grant` (§4) cover the rest.
 
+### 3.4 Two ways to run: a host service, or one-shot on the owner's machine
+
+The job code is a library. Two entry points call the same jobs, the same studio client
+and the same rules (Venkat, session 97):
+
+- **Host mode** (`coauthor serve`, systemd on a VM or desktop). It is always on, takes jobs
+  from other agents over MCP and REST, reads the blyg folder through git, and holds its
+  grant on the host. This is Venkat's `coauthor.exe.xyz`.
+- **Local mode** (`coauthor run <kind> …`). There is no service and no VM: invoked on
+  demand on the owner's own machine, it runs one job to completion and exits.
+  - It reads the blyg folder straight from its local path, with no git pull.
+  - It needs no MCP or REST server. The caller is a script or an agent on the same
+    machine.
+  - **Its grant is separate:** its own client registration (`coauthor (local)`), with a
+    loopback callback, `http://127.0.0.1:8765/oauth/callback`. The studio's provider
+    allows `http:` only on loopback hosts. `coauthor grant --local` opens the consent
+    page and listens on that port only for the duration of the flow.
+  - **Its tokens live outside Dropbox,** in `~/.local/state/coauthor/` (mode 600), never
+    in the blyg folder.
+  - **Models.** Besides API keys, local mode may use a `claude-code` provider, which runs
+    headless `claude -p` on the owner's own plan. It is refused in host mode, because it
+    rests on an account login, which the exe.dev policy keeps off VMs (D2's reason).
+  - **First user:** the release posts on blyg.blygger.org (§6.6), invoked by the release
+    script on Venkat's machine.
+
+Each blyg's grant belongs to one mode on one machine. Two machines mean two
+registrations, and each shows up separately in the studio's Client access list.
+
 ## 4. Authorization to the blyg
 
 - **REST, not MCP, toward the studio.** The SDK is typed, media upload is multipart, and
@@ -254,8 +282,8 @@ no video. So the agent:
 ### 6.6 Later: release posts on the official blyg
 blyg.blygger.org already gets automated release posts (`blygger-org/publish_releases`,
 agent-authored with Venkat supervising). When coauthor is ready, that process is ported
-onto it (Venkat, session 97). This needs a second grant, on blyg.blygger.org, which
-widens D3 at that point.
+onto it (Venkat, session 97), **in local mode on Venkat's machine, not on the VM**
+(§3.4). It needs a local grant on blyg.blygger.org, which widens D3 at that point.
 
 ## 7. Voice
 
@@ -379,6 +407,7 @@ Every write the agent makes is recorded on the host:
 | C4 | MCP over the same operations | A Claude Code session in `phyint/` submits a job through MCP |
 | C5 | Video and images | The robotics example end to end |
 | C6 | `copyedit` and `revise` | Corrections applied plainly, suggestions as comments; refused on a dirty working copy |
+| C6b | Local mode: `coauthor run` and `coauthor grant --local` (loopback grant, state in `~/.local/state/coauthor/`), the `claude-code` provider (local only) | A one-shot `write` from this machine with no service running; the host refuses the `claude-code` provider |
 | C7 | Ledger observation; `upgrade`; the OpenAI adapter | The ledger names the published version; an upgrade from one tag to the next on the VM |
 
 A ROADMAP row is added when C0 starts: area `studio` until the repository exists, then
