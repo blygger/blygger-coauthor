@@ -1,0 +1,11 @@
+[Unit]
+Description=coauthor: daily isolation check
+
+[Timer]
+OnBootSec=5min
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

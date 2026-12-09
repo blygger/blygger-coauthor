@@ -1,0 +1,6 @@
+[Unit]
+Description=coauthor: assert no account-scoped credential is on this host
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/coauthor-isolation-check
