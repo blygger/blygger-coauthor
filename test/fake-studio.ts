@@ -1,0 +1,110 @@
+// A fake studio for the OAuth client's tests, as a fetch function. It mimics the
+// behaviours of blygger-studio's provider that the client depends on: dynamic
+// registration, S256 PKCE, client_secret_basic, offline_access-gated refresh tokens that
+// rotate, a JWT access token carrying grantExpires, and an owner who may untick scopes.
+import { createHash, randomUUID } from 'node:crypto';
+
+export const ORIGIN = 'https://blyg.example.test/blyg/';
+export const API = 'https://blyg.example.test/blyg/api';
+const ISSUER = 'https://blyg.example.test/blyg/studio/auth';
+
+type Code = { clientId: string; challenge: string; redirectUri: string; scope: string[]; resource: string };
+
+export function fakeStudio(opts: { version?: string; generator?: string; now: () => number; grantSeconds?: number }) {
+  const clients = new Map<string, { secret: string; redirectUris: string[] }>();
+  const codes = new Map<string, Code>();
+  const refresh = new Map<string, { clientId: string; scope: string[] }>();
+  const access = new Map<string, string[]>();
+  const counts = { register: 0, refresh: 0, token: 0 };
+  let grantExpires = 0;
+
+  const jwt = (claims: Record<string, unknown>) =>
+    [Buffer.from('{"alg":"none"}').toString('base64url'), Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
+
+  const issue = (clientId: string, scope: string[]) => {
+    const token = jwt({ azp: clientId, scope: scope.join(' '), grantExpires, jti: randomUUID() });
+    access.set(token, scope);
+    const body: Record<string, unknown> = { access_token: token, token_type: 'Bearer', expires_in: 3600, scope: scope.join(' ') };
+    if (scope.includes('offline_access')) {
+      const r = randomUUID();
+      refresh.set(r, { clientId, scope });
+      body.refresh_token = r;
+    }
+    return Response.json(body);
+  };
+
+  const authClient = (req: Request) => {
+    const header = req.headers.get('authorization') ?? '';
+    const [id, secret] = Buffer.from(header.replace(/^Basic /, ''), 'base64').toString().split(':').map(decodeURIComponent);
+    const client = clients.get(id);
+    return client && client.secret === secret ? id : null;
+  };
+
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = new URL(req.url);
+    const path = url.href.split('?')[0];
+    if (path === ORIGIN + 'blyg.json') return Response.json({ blyg: '0.4', generator: opts.generator ?? `blygger-studio/${opts.version ?? '0.78.0'}` });
+    if (path === ISSUER + '/.well-known/openid-configuration') {
+      return Response.json({ issuer: ISSUER, authorization_endpoint: ISSUER + '/oauth2/authorize', token_endpoint: ISSUER + '/oauth2/token', registration_endpoint: ISSUER + '/oauth2/register' });
+    }
+    if (path === ISSUER + '/oauth2/register' && req.method === 'POST') {
+      counts.register++;
+      const body = (await req.json()) as { redirect_uris: string[]; token_endpoint_auth_method: string };
+      const id = randomUUID(), secret = randomUUID();
+      clients.set(id, { secret, redirectUris: body.redirect_uris });
+      return Response.json({ client_id: id, client_secret: secret, redirect_uris: body.redirect_uris }, { status: 201 });
+    }
+    if (path === ISSUER + '/oauth2/token' && req.method === 'POST') {
+      counts.token++;
+      if (req.headers.get('content-type') !== 'application/x-www-form-urlencoded') return Response.json({ error: 'invalid_request' }, { status: 400 });
+      const clientId = authClient(req);
+      if (!clientId) return Response.json({ error: 'invalid_client' }, { status: 401 });
+      const form = new URLSearchParams(await req.text());
+      if (form.has('resource')) return Response.json({ error: 'invalid_request', error_description: 'never add audiences at token exchange' }, { status: 400 });
+      if (form.get('grant_type') === 'authorization_code') {
+        const code = codes.get(form.get('code') ?? '');
+        codes.delete(form.get('code') ?? '');
+        const verifier = form.get('code_verifier') ?? '';
+        const challenge = createHash('sha256').update(verifier).digest('base64url');
+        if (!code || code.clientId !== clientId || code.challenge !== challenge || code.redirectUri !== form.get('redirect_uri')) {
+          return Response.json({ error: 'invalid_grant' }, { status: 400 });
+        }
+        return issue(clientId, code.scope);
+      }
+      if (form.get('grant_type') === 'refresh_token') {
+        counts.refresh++;
+        const r = refresh.get(form.get('refresh_token') ?? '');
+        refresh.delete(form.get('refresh_token') ?? '');
+        if (!r || r.clientId !== clientId || grantExpires * 1000 <= opts.now()) return Response.json({ error: 'invalid_grant', error_description: 'Authorization has expired or been revoked' }, { status: 400 });
+        return issue(clientId, r.scope);
+      }
+      return Response.json({ error: 'unsupported_grant_type' }, { status: 400 });
+    }
+    if (path === API + '/capabilities') {
+      const scope = access.get((req.headers.get('authorization') ?? '').replace(/^Bearer /, ''));
+      if (!scope) return Response.json({ error: 'unauthorized' }, { status: 401 });
+      return Response.json({ contractVersion: '7.5.0', scopes: scope.filter(s => s.startsWith('owner:') || s.startsWith('reading:')) });
+    }
+    return Response.json({ error: 'not found' }, { status: 404 });
+  }) as typeof fetch;
+
+  /** The owner opens the authorization URL and consents, optionally unticking scopes.
+   *  Returns the callback query the studio would redirect to. */
+  function consent(authorizationUrl: string, opt: { untick?: string[]; sessionAgeDays?: number } = {}) {
+    const u = new URL(authorizationUrl);
+    const p = u.searchParams;
+    if (p.get('code_challenge_method') !== 'S256') throw new Error('PKCE S256 required');
+    if (p.get('resource') !== API) throw new Error('REST grants must name the API resource');
+    const client = clients.get(p.get('client_id') ?? '');
+    if (!client || !client.redirectUris.includes(p.get('redirect_uri') ?? '')) throw new Error('unregistered redirect');
+    const scope = (p.get('scope') ?? '').split(' ').filter(s => !(opt.untick ?? []).includes(s));
+    // The grant ends 30 days after the approving session signed in.
+    grantExpires = Math.floor(opts.now() / 1000) + (opts.grantSeconds ?? 30 * 86400) - (opt.sessionAgeDays ?? 0) * 86400;
+    const code = randomUUID();
+    codes.set(code, { clientId: p.get('client_id')!, challenge: p.get('code_challenge')!, redirectUri: p.get('redirect_uri')!, scope, resource: p.get('resource')! });
+    return new URLSearchParams({ code, state: p.get('state')! });
+  }
+
+  return { fetch: fetchFn, consent, counts };
+}

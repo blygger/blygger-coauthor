@@ -158,7 +158,10 @@ The CLI is part of the reference package and runs on the owner's machines:
   - No `owner:private` (D4). Private items stay invisible to the agent, as the studio
     guarantees.
 - **The 30-day ceiling.** A grant ends no later than 30 days after the owner session that
-  approved it, and refreshing cannot extend it. The agent sends a Telegram warning 5 days
+  approved it, and refreshing cannot extend it. The clock starts at that session's
+  **sign-in**, not at the consent (`grantReference` in the studio's `src/oauth.ts`), so
+  consent from a fresh login to get the full 30 days. The access token carries the real
+  deadline as `grantExpires`, and `/oauth/status` reports it. The agent sends a Telegram warning 5 days
   ahead (D5). On expiry, jobs queue and wait; nothing fails silently.
 - **One grant per blyg.** For v1 that is venkateshrao only (D3).
 
@@ -247,6 +250,12 @@ no video. So the agent:
 - Writing on its own initiative. That is the Agentic digest's ground (row 168).
 - Acting on mentions.
 - Private items (D4).
+
+### 6.6 Later: release posts on the official blyg
+blyg.blygger.org already gets automated release posts (`blygger-org/publish_releases`,
+agent-authored with Venkat supervising). When coauthor is ready, that process is ported
+onto it (Venkat, session 97). This needs a second grant, on blyg.blygger.org, which
+widens D3 at that point.
 
 ## 7. Voice
 
