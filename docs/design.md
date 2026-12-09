@@ -148,22 +148,58 @@ and the same rules (Venkat, session 97):
 - **Host mode** (`coauthor serve`, systemd on a VM or desktop). It is always on, takes jobs
   from other agents over MCP and REST, reads the blyg folder through git, and holds its
   grant on the host. This is Venkat's `coauthor.exe.xyz`.
-- **Local mode** (`coauthor run <kind> …`). There is no service and no VM: invoked on
-  demand on the owner's own machine, it runs one job to completion and exits.
+- **Local mode** (the `coauthor` shell command). There is no service and no VM: invoked
+  on demand on the owner's own machine, it runs to completion and exits.
   - It reads the blyg folder straight from its local path, with no git pull.
-  - It needs no MCP or REST server. The caller is a script or an agent on the same
-    machine.
+  - It needs no MCP or REST server. The caller is the owner, a script or an agent on the
+    same machine.
   - **Its grant is separate:** its own client registration (`coauthor (local)`), with a
     loopback callback, `http://127.0.0.1:8765/oauth/callback`. The studio's provider
     allows `http:` only on loopback hosts. `coauthor grant --local` opens the consent
     page and listens on that port only for the duration of the flow.
   - **Its tokens live outside Dropbox,** in `~/.local/state/coauthor/` (mode 600), never
     in the blyg folder.
-  - **Models.** Besides API keys, local mode may use a `claude-code` provider, which runs
-    headless `claude -p` on the owner's own plan. It is refused in host mode, because it
-    rests on an account login, which the exe.dev policy keeps off VMs (D2's reason).
+  - **Its model calls go through headless Claude Code** on the owner's own plan (the
+    `claude-code` provider, §5; Venkat, session 97). That is the default in local mode,
+    and it is refused in host mode, because it rests on an account login, which the
+    exe.dev policy keeps off VMs (D2's reason).
   - **First user:** the release posts on blyg.blygger.org (§6.6), invoked by the release
     script on Venkat's machine.
+
+**The command line.** One shell command, `coauthor`:
+
+```
+coauthor                                  open the local web UI (once it exists); until then, status and help
+coauthor ui [--port N]                    the same, explicitly
+coauthor run write --blyg NAME --brief PATH [--materials DIR] [--json]
+coauthor run copyedit --blyg NAME --item ID [--mode suggest|auto] [--json]
+coauthor run revise --blyg NAME --item ID [--note TEXT] [--json]
+coauthor grant --local --blyg NAME        consent flow over a loopback callback
+coauthor status [--blyg NAME]             grants, deadlines, studio versions
+coauthor submit … / sync                  hand work to a host instead (C2)
+```
+
+- `run` prints the draft link and a short report, or JSON with `--json` for scripts.
+- Its exit status tells a script whether a draft exists: 0 means a draft was written,
+  non-zero means it was not (no grant, studio too old, model refusal, a dirty working
+  copy).
+
+**The local web UI.** When a GUI exists, `coauthor` with no arguments serves it from the
+same app code as the host, but locally:
+- bound to `127.0.0.1` on a free port;
+- the command opens the browser at `http://127.0.0.1:<port>/#t=<one-time token>`, and the
+  token becomes a session cookie on first load (the Jupyter pattern);
+- the `Host` header must be `127.0.0.1` or `localhost`, which defeats DNS rebinding;
+- every state-changing request checks `Origin`;
+- it exits after an idle period or on Ctrl-C.
+
+So no other local process or web page can drive it without the token. The GUI itself is
+not scheduled yet. The command and the security shape are fixed now so it can arrive
+without changing how coauthor is invoked.
+
+**Packaging.** Node refuses type stripping for files under `node_modules`, so the
+installed `coauthor` command must be compiled JavaScript. C6b adds a build step: `tsc`
+to `dist/`, with `bin` pointing there. Development keeps running `src/*.ts` directly.
 
 Each blyg's grant belongs to one mode on one machine. Two machines mean two
 registrations, and each shows up separately in the studio's Client access list.
@@ -225,6 +261,26 @@ registrations, and each shows up separately in the studio's Client access list.
   the personal org's key, so the VM is a new deployment location, not an exception. At C0
   the VM joins its row in `devops/warnings-keys.md` ("rotate all together"). Other
   operators may use any key.
+- **The `claude-code` provider (local mode only)** runs one headless Claude Code call per
+  model step: `claude -p --output-format json --model <m> --tools "" --strict-mcp-config
+  --no-session-persistence --system-prompt <the job's prompt>`, with the material on
+  stdin. The details that matter:
+  - **No tools and no MCP servers.** The model only writes text. Every studio read and
+    write stays in coauthor's code, as in host mode, so a prompt injection has nothing
+    to act with.
+  - **Not `--bare`.** Bare mode reads only `ANTHROPIC_API_KEY` and never the owner's
+    login, which defeats the purpose.
+  - **`ANTHROPIC_API_KEY` is removed from the child's environment**, so the call bills
+    the owner's plan and not a stray key.
+  - **It runs in an empty temporary working directory**, so no project's `CLAUDE.md` is
+    picked up. The owner's user-level settings and hooks still apply. That is a known
+    leak of local configuration into the call, accepted for now, and the reason the job
+    prompt is a full `--system-prompt`, not an append.
+  - **The model named in `impyrt`** is read from the result's model usage, falling back
+    to the requested model.
+  - **The configuration** is in `coauthor.json` under `local.models`, which overrides
+    `models` in local mode, for example
+    `"write": { "provider": "claude-code", "model": "sonnet" }`.
 - **Not Managed Agents.** The pattern runs the agent on the owner's own persistent machine
   with any provider, so Anthropic-hosted sessions do not fit.
 
@@ -378,6 +434,8 @@ Every write the agent makes is recorded on the host:
   machine. Agents built on the reference always pull its latest design.
 - **D2** API keys. Sonnet 5.5 by default, with room for OpenAI or any provider. Venkat's
   deployment uses the venkateshrao blyg key; other deployments need not share one.
+  **Amended for local mode (session 97):** on the owner's own machine, model calls go
+  through headless `claude -p` on the owner's plan (§3.4, §5).
 - **D3** venkateshrao.com/blyg only.
 - **D4** No private access for now.
 - **D5** Email if easy, otherwise Telegram. Email is not easy from a VM (§8), so Telegram.
@@ -407,7 +465,8 @@ Every write the agent makes is recorded on the host:
 | C4 | MCP over the same operations | A Claude Code session in `phyint/` submits a job through MCP |
 | C5 | Video and images | The robotics example end to end |
 | C6 | `copyedit` and `revise` | Corrections applied plainly, suggestions as comments; refused on a dirty working copy |
-| C6b | Local mode: `coauthor run` and `coauthor grant --local` (loopback grant, state in `~/.local/state/coauthor/`), the `claude-code` provider (local only) | A one-shot `write` from this machine with no service running; the host refuses the `claude-code` provider |
+| C6b | Local mode: the `coauthor` command (`run`, `grant --local`, `status`), loopback grant with state in `~/.local/state/coauthor/`, the `claude-code` provider (local only), the build step for the installed command | `coauthor run write …` on this machine, with no service running, writes a draft through headless `claude -p` on Venkat's plan; the host refuses `claude-code` |
+| C8 | Local web UI behind `coauthor` / `coauthor ui` (loopback, one-time token, Host and Origin checks) | Not scheduled; the command shape and security are fixed in §3.4 |
 | C7 | Ledger observation; `upgrade`; the OpenAI adapter | The ledger names the published version; an upgrade from one tag to the next on the VM |
 
 A ROADMAP row is added when C0 starts: area `studio` until the repository exists, then
