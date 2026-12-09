@@ -20,8 +20,8 @@ async function withServer(app: App, fn: (base: string) => Promise<void>) {
   }
 }
 
-function app(version = '0.78.0') {
-  const studio = fakeStudio({ now: Date.now, version });
+function app(version = '0.78.0', title?: string) {
+  const studio = fakeStudio({ now: Date.now, version, title });
   const config = { agent: { host: 'https://agent.example.test' }, blygs: [{ name: 'test', origin: ORIGIN, api: API }], models: {} };
   return { studio, app: createApp({ config, dataDir: mkdtempSync(join(tmpdir(), 'coauthor-app-')), fetch: studio.fetch }) };
 }
@@ -54,7 +54,9 @@ test('/oauth/start redirects to the studio, /oauth/callback completes, /oauth/st
     assert.ok(location.startsWith('https://blyg.example.test/blyg/studio/auth/oauth2/authorize?'));
     const callback = await fetch(`${base}/oauth/callback?${studio.consent(location)}`);
     assert.equal(callback.status, 200);
-    assert.match(await callback.text(), /coauthor is connected/);
+    const connected = await callback.text();
+    assert.match(connected, /Connected to Test Blyg/);
+    assert.match(connected, /blyg\.example\.test\/blyg\//);
     const [status] = await (await fetch(`${base}/oauth/status?probe=1`)).json();
     assert.equal(status.status, 'granted');
     assert.equal(status.studio.ok, true);
@@ -85,4 +87,28 @@ test('version comparison and the generator check', async () => {
   const other = fakeStudio({ now: Date.now, generator: 'some-other-client/1.0.0' });
   const check = await checkStudio(ORIGIN, other.fetch, '0.78.0');
   assert.equal(check.ok, false);
+});
+
+test('the connections page names each blyg and offers the right action', async () => {
+  const { app: a, studio } = app();
+  await withServer(a, async base => {
+    const before = await (await fetch(`${base}/`)).text();
+    assert.match(before, /<h2>Test Blyg<\/h2>/);
+    assert.match(before, /Not connected/);
+    assert.match(before, /href="\/oauth\/start\?blyg=test">Connect</);
+    const location = (await fetch(`${base}/oauth/start`, { redirect: 'manual' })).headers.get('location')!;
+    await fetch(`${base}/oauth/callback?${studio.consent(location)}`);
+    const after = await (await fetch(`${base}/`)).text();
+    assert.match(after, /Connected/);
+    assert.match(after, />Reconnect</);
+  });
+});
+
+test('a blyg title from a manifest is escaped on every page', async () => {
+  const { app: a } = app('0.78.0', '<img src=x onerror=alert(1)>');
+  await withServer(a, async base => {
+    const page = await (await fetch(`${base}/`)).text();
+    assert.doesNotMatch(page, /<img src=x/);
+    assert.match(page, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  });
 });

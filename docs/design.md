@@ -75,9 +75,10 @@ other agents (robotics…) ── MCP / REST, or drop into inbox/ ────�
 ```
 vgr-blyg/
   coauthor.json       blygs (node URLs, mounts), agent host URL, models (§5), notifications
-  voice/voice.md      the owner's voice: diction, what never to say, openings and closings
-  voice/examples/     optional pinned exemplar items (ids), beside live retrieval (§7)
-  style/house.md      house style: spelling, vocabulary (blyg, Blygger), the othering rule
+  voice/voice.md      the author's voice: diction, what never to say, openings and closings
+  blygs/<name>/       one folder per blyg coauthor writes for (§3.5):
+    house.md          that blyg's house style: spelling, vocabulary, conventions
+    examples/         optional pinned exemplar item ids, beside live retrieval (§7)
   inbox/<slug>/       work dropped by the owner or other agents: brief.md plus small materials
   jobs/<job-id>.md    reports pulled back by the CLI: what was done, draft link, ledger lines
   .gitignore          large media (video, audio) and .env
@@ -203,6 +204,60 @@ to `dist/`, with `bin` pointing there. Development keeps running `src/*.ts` dire
 
 Each blyg's grant belongs to one mode on one machine. Two machines mean two
 registrations, and each shows up separately in the studio's Client access list.
+
+### 3.5 One coauthor, many blygs
+
+A coauthor may write for several blygs, as a human author writes for several venues,
+each with its own style and conventions (Venkat, session 97). Owners can differ:
+Venkat's blyg, the Protocol Institute's, the official one. The model is the one an author
+already lives by: **one voice per byline, one house style per venue, and nothing private
+carried from one venue to another.**
+
+**Each blyg is a venue,** listed in `coauthor.json` under `blygs[]`, each with:
+- its own **grant**, from that blyg's owner, through that blyg's studio. It is revoked
+  there, and its deadline is shown and warned about separately.
+- its own **house style and examples**, in `blygs/<name>/house.md` and
+  `blygs/<name>/examples/` in the blyg folder (or `folder`).
+- a **voice**: whose voice the drafts are in. That is the byline's, and while the
+  agent writes under someone's name it is that person's voice. The default is
+  `voice/voice.md`. A blyg where coauthor writes under another person's name points
+  `voice` at that person's file.
+- a **byline**: `owner` (draft-only grant, the owner's name and a generated span; tn-6
+  §5.6) until multi-author M5, when a blyg may say `agent`. Bylines are chosen per blyg,
+  so coauthor can sign its own name on one blyg and ghostwrite on another.
+
+**Conventions layer from general to specific:**
+1. the reference job instructions (this repository): the rules, including #115 and
+   `impyrt`;
+2. the voice;
+3. the venue's house style and examples;
+4. the job's brief.
+
+A later layer refines an earlier one, but no layer can switch off a reference rule.
+House style can ask for shorter paragraphs; it cannot ask for undisclosed rewording.
+
+**Venues do not leak into each other.**
+- A job names exactly one blyg. With one configured, the name may be left out
+  (`chooseBlyg`).
+- A job reads only that blyg's API, its own folder and the shared voice.
+- Retrieved examples come only from that blyg.
+- A private draft read on one blyg never reaches a draft on another. Material from
+  another blyg enters only as its public text, by the same `[[id]]` and `![[id]]` any
+  author uses: a quote, a link, a disclosed source.
+- The ledger is keyed by blyg.
+- A blyg whose grant has lapsed stops its own jobs, not the others'.
+
+**Pages and calls always say which blyg.**
+- The connections page (`/`) lists each blyg by its manifest title and address, with its
+  own state and action.
+- Every consent outcome names its blyg.
+- With more than one blyg configured, `submit_job` and `coauthor run` require `blyg`.
+- The studio's login and consent pages name the blyg too (studio 0.78.1, PR 227).
+
+**Later, not now:** a blyg could publish its own house rules for agents, for example as a
+studio setting readable under `owner:read`. Then a venue's conventions would come from the
+venue itself rather than the operator's folder. That is a studio and RFC question for
+when a second operator's agent writes for someone else's blyg.
 
 ## 4. Authorization to the blyg
 
@@ -343,10 +398,11 @@ onto it (Venkat, session 97), **in local mode on Venkat's machine, not on the VM
 
 ## 7. Voice
 
-- `voice/voice.md` and `style/house.md` come from the blyg folder. They are written with
-  the owner and edited by hand, never by the agent.
+- The voice (`voice/voice.md`, or the blyg's `voice`) and the blyg's
+  `blygs/<name>/house.md` come from the blyg folder (§3.5). They are written with the
+  owner and edited by hand, never by the agent.
 - Retrieved examples are the 5–8 published items nearest the brief, read live through
-  `owner:read`, plus any pinned in `voice/examples/`.
+  `owner:read` on that blyg only, plus any pinned in `blygs/<name>/examples/`.
 - No fine-tuning and no stored embeddings in v1.
 
 ## 8. The interface other agents use

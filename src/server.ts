@@ -13,7 +13,8 @@ import { join } from 'node:path';
 import { loadConfig, type Config } from './config.ts';
 import { Grant, GrantError, type GrantState } from './oauth.ts';
 import { JsonStore } from './store.ts';
-import { checkStudio } from './studio.ts';
+import { checkStudio, type StudioCheck } from './studio.ts';
+import { connectedPage, connectionsPage, problemPage } from './pages.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   name: string;
@@ -46,21 +47,22 @@ export function createApp(opts: { config?: Config; configError?: string; dataDir
   return { config: opts.config, configError: opts.configError, grants, fetch: f };
 }
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
 }
 
-function page(res: ServerResponse, status: number, title: string, text: string) {
-  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-  res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><main style="font:16px/1.5 system-ui;max-width:40rem;margin:3rem auto;padding:0 1rem"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p></main>`);
+function html(res: ServerResponse, status: number, body: string) {
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' });
+  res.end(body);
 }
+
+const studioFor = (app: App, grant: Grant): Promise<StudioCheck> =>
+  checkStudio(grant.blyg.origin, app.fetch).catch(error => ({ ok: false as const, reason: String(error) }));
 
 async function grantStatus(app: App, grant: Grant, probe: boolean) {
   const status = grant.status();
-  const studio = await checkStudio(grant.blyg.origin, app.fetch).catch(error => ({ ok: false as const, reason: String(error) }));
+  const studio = await studioFor(app, grant);
   let capabilities: unknown = undefined;
   if (probe && status.status === 'granted') {
     try {
@@ -81,15 +83,23 @@ export function handler(app: App) {
     const path = url.pathname;
     try {
       if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
-      if (path === '/' || path === '/health') return json(res, 200, { ...health(), config: app.configError ? { error: app.configError } : 'ok' });
-      if (!app.config) return json(res, 503, { error: app.configError ?? 'no configuration' });
+      if (path === '/health') return json(res, 200, { ...health(), config: app.configError ? { error: app.configError } : 'ok' });
+      if (!app.config) {
+        if (path === '/') return html(res, 503, problemPage('Not configured', app.configError ?? 'no configuration'));
+        return json(res, 503, { error: app.configError ?? 'no configuration' });
+      }
+
+      if (path === '/') {
+        const views = await Promise.all([...app.grants.values()].map(async g => ({ name: g.blyg.name, origin: g.blyg.origin, status: g.status(), studio: await studioFor(app, g) })));
+        return html(res, 200, connectionsPage(views, pkg.version));
+      }
 
       if (path === '/oauth/start') {
         const name = url.searchParams.get('blyg') ?? app.config.blygs[0].name;
         const grant = app.grants.get(name);
         if (!grant) return json(res, 404, { error: `no blyg named ${name}` });
-        const studio = await checkStudio(grant.blyg.origin, app.fetch);
-        if (!studio.ok) return page(res, 409, 'Studio not supported', studio.reason);
+        const studio = await studioFor(app, grant);
+        if (!studio.ok) return html(res, 409, problemPage('Studio not supported', studio.reason, { name: grant.blyg.name, origin: grant.blyg.origin, studio }));
         res.writeHead(302, { location: await grant.authorizationUrl(), 'cache-control': 'no-store' });
         return void res.end();
       }
@@ -97,11 +107,16 @@ export function handler(app: App) {
       if (path === '/oauth/callback') {
         const stateParam = url.searchParams.get('state') ?? '';
         const grant = [...app.grants.values()].find(g => g.hasPending(stateParam));
-        if (!grant) return page(res, 400, 'Authorization not recognised', 'This link is unknown or has expired. Start again from /oauth/start.');
-        const status = await grant.complete(url.searchParams);
-        console.log(`grant for ${status.blyg}: ${status.scope.join(' ')}; ends ${status.grantExpires ?? 'unknown'}`);
-        return page(res, 200, 'coauthor is connected',
-          `Granted on ${grant.blyg.origin}: ${status.scope.join(', ')}. The grant ends ${status.grantExpires ?? 'at an unknown time'}${status.daysLeft !== null ? ` (${status.daysLeft} days)` : ''}. You can revoke it any time in Studio under More → Client access.`);
+        if (!grant) return html(res, 400, problemPage('Authorization not recognised', 'This link is unknown or has expired. Start again from the connections page.'));
+        try {
+          const status = await grant.complete(url.searchParams);
+          console.log(`grant for ${status.blyg}: ${status.scope.join(' ')}; ends ${status.grantExpires ?? 'unknown'}`);
+          return html(res, 200, connectedPage({ name: grant.blyg.name, origin: grant.blyg.origin, studio: await studioFor(app, grant) }, status));
+        } catch (error) {
+          if (!(error instanceof GrantError)) throw error;
+          console.warn(`oauth: ${error.message}`);
+          return html(res, 400, problemPage('Authorization failed', error.message, { name: grant.blyg.name, origin: grant.blyg.origin, studio: await studioFor(app, grant) }));
+        }
       }
 
       if (path === '/oauth/status') {
@@ -113,7 +128,7 @@ export function handler(app: App) {
     } catch (error) {
       if (error instanceof GrantError) {
         console.warn(`oauth: ${error.message}`);
-        return path === '/oauth/callback' ? page(res, 400, 'Authorization failed', error.message) : json(res, 400, { error: error.message });
+        return path === '/oauth/callback' ? html(res, 400, problemPage('Authorization failed', error.message)) : json(res, 400, { error: error.message });
       }
       console.error('unexpected error', error);
       return json(res, 500, { error: 'internal error' });

@@ -10,7 +10,7 @@ const ISSUER = 'https://blyg.example.test/blyg/studio/auth';
 
 type Code = { clientId: string; challenge: string; redirectUri: string; scope: string[]; resource: string };
 
-export function fakeStudio(opts: { version?: string; generator?: string; now: () => number; grantSeconds?: number }) {
+export function fakeStudio(opts: { version?: string; generator?: string; title?: string; now: () => number; grantSeconds?: number }) {
   const clients = new Map<string, { secret: string; redirectUris: string[] }>();
   const codes = new Map<string, Code>();
   const refresh = new Map<string, { clientId: string; scope: string[] }>();
@@ -44,7 +44,7 @@ export function fakeStudio(opts: { version?: string; generator?: string; now: ()
     const req = new Request(input, init);
     const url = new URL(req.url);
     const path = url.href.split('?')[0];
-    if (path === ORIGIN + 'blyg.json') return Response.json({ blyg: '0.4', generator: opts.generator ?? `blygger-studio/${opts.version ?? '0.78.0'}` });
+    if (path === ORIGIN + 'blyg.json') return Response.json({ blyg: '0.4', title: opts.title ?? 'Test Blyg', generator: opts.generator ?? `blygger-studio/${opts.version ?? '0.78.0'}` });
     if (path === ISSUER + '/.well-known/openid-configuration') {
       return Response.json({ issuer: ISSUER, authorization_endpoint: ISSUER + '/oauth2/authorize', token_endpoint: ISSUER + '/oauth2/token', registration_endpoint: ISSUER + '/oauth2/register' });
     }
