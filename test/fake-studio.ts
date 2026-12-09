@@ -8,6 +8,8 @@ export const ORIGIN = 'https://blyg.example.test/blyg/';
 export const API = 'https://blyg.example.test/blyg/api';
 const ISSUER = 'https://blyg.example.test/blyg/studio/auth';
 
+export type FakeItem = { id: string; revision: number; kind: 'fragment' | 'thread'; status: 'draft' | 'public' | 'private' | 'withdrawn'; version: number; contentMd: string; dirty: boolean; updated: string };
+
 type Code = { clientId: string; challenge: string; redirectUri: string; scope: string[]; resource: string };
 
 export function fakeStudio(opts: { version?: string; generator?: string; title?: string; now: () => number; grantSeconds?: number }) {
@@ -17,6 +19,10 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
   const access = new Map<string, string[]>();
   const counts = { register: 0, refresh: 0, token: 0 };
   let grantExpires = 0;
+  const items = new Map<string, FakeItem>();
+  const writes: Array<{ method: string; id: string; contentMd: string }> = [];
+  let seq = 0;
+  const newItemId = () => `${(++seq).toString(36).padStart(4, '0')}${'x'.repeat(22)}`;
 
   const jwt = (claims: Record<string, unknown>) =>
     [Buffer.from('{"alg":"none"}').toString('base64url'), Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
@@ -81,10 +87,48 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
       }
       return Response.json({ error: 'unsupported_grant_type' }, { status: 400 });
     }
-    if (path === API + '/capabilities') {
+    if (path.startsWith(API + '/')) {
       const scope = access.get((req.headers.get('authorization') ?? '').replace(/^Bearer /, ''));
       if (!scope) return Response.json({ error: 'unauthorized' }, { status: 401 });
-      return Response.json({ contractVersion: '7.5.0', scopes: scope.filter(s => s.startsWith('owner:') || s.startsWith('reading:')) });
+      const rest = path.slice(API.length);
+      if (rest === '/capabilities') {
+        return Response.json({ contractVersion: '7.5.0', scopes: scope.filter(s => s.startsWith('owner:') || s.startsWith('reading:')), operations: { getItem: {}, listItems: {}, search: {}, createItem: {}, updateItem: {} } });
+      }
+      if (rest === '/items' && req.method === 'GET') {
+        const status = url.searchParams.get('status');
+        return Response.json({ items: [...items.values()].filter(i => !status || i.status === status), page: { limit: 100, nextCursor: null } });
+      }
+      if (rest === '/items' && req.method === 'POST') {
+        if (!scope.includes('owner:draft')) return Response.json({ error: 'forbidden' }, { status: 403 });
+        const body = (await req.json()) as { mode?: string; kind: 'fragment' | 'thread'; contentMd: string };
+        const id = newItemId();
+        const item: FakeItem = { id, revision: 1, kind: body.kind, status: 'draft', version: 0, contentMd: body.contentMd, dirty: true, updated: new Date(opts.now()).toISOString() };
+        items.set(id, item);
+        writes.push({ method: 'POST', id, contentMd: body.contentMd });
+        return Response.json(item, { status: 201 });
+      }
+      const m = /^\/items\/([0-9a-z]{26})$/.exec(rest);
+      if (m && req.method === 'GET') {
+        const item = items.get(m[1]);
+        return item ? Response.json(item) : Response.json({ error: 'not found' }, { status: 404 });
+      }
+      if (m && req.method === 'PATCH') {
+        const item = items.get(m[1]);
+        if (!item) return Response.json({ error: 'not found' }, { status: 404 });
+        const body = (await req.json()) as { contentMd: string; expectedRevision: number };
+        if (body.expectedRevision !== item.revision) return Response.json({ error: 'revision conflict', code: 'revision-conflict' }, { status: 409 });
+        item.contentMd = body.contentMd;
+        item.revision += 1;
+        item.dirty = true;
+        writes.push({ method: 'PATCH', id: item.id, contentMd: body.contentMd });
+        return Response.json(item);
+      }
+      if (rest === '/search') {
+        const q = (url.searchParams.get('q') ?? '').toLowerCase();
+        const hits = [...items.values()].filter(i => i.status === 'public' && q.split(/\s+/).some(w => w.length > 2 && i.contentMd.toLowerCase().includes(w)));
+        return Response.json({ items: hits.map(i => ({ id: i.id, label: i.contentMd.slice(0, 40), excerpt: i.contentMd.slice(0, 80), kind: i.kind, source: 'mine', updated: i.updated, version: i.version, badge: '', subscriptionId: null, sourceTitle: null })), page: { limit: 8, nextCursor: null } });
+      }
+      return Response.json({ error: 'not found' }, { status: 404 });
     }
     return Response.json({ error: 'not found' }, { status: 404 });
   }) as typeof fetch;
@@ -106,5 +150,12 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
     return new URLSearchParams({ code, state: p.get('state')! });
   }
 
-  return { fetch: fetchFn, consent, counts };
+  /** Puts an item in the studio directly (as if the owner wrote it). */
+  function seed(item: Partial<FakeItem> & { contentMd: string }): FakeItem {
+    const full: FakeItem = { id: newItemId(), revision: 3, kind: 'thread', status: 'public', version: 1, dirty: false, updated: new Date(opts.now()).toISOString(), ...item };
+    items.set(full.id, full);
+    return full;
+  }
+
+  return { fetch: fetchFn, consent, counts, items, writes, seed };
 }

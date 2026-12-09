@@ -13,6 +13,17 @@
   },
   "scripts": {
     "start": "node src/server.ts",
-    "test": "node --test test/*.test.ts"
+    "local": "node src/server.ts --local",
+    "hash-password": "node src/auth.ts",
+    "test": "node --test test/*.test.ts",
+    "test:live": "COAUTHOR_LIVE=1 node --test test/live.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
   }
 }

@@ -52,6 +52,8 @@ if ! sudo test -d "$ROOT/app/.git"; then
 else
   as_coauthor git -C "$ROOT/app" pull --quiet --ff-only
 fi
+# Runtime dependencies only (the Anthropic SDK), exactly as locked; dev tools stay off the host.
+as_coauthor env PATH="/opt/node/bin:$PATH" npm ci --omit=dev --no-audit --no-fund --prefix "$ROOT/app"
 
 # 4. The blyg folder's read-only deploy key.
 key="$ROOT/.ssh/blyg_deploy"

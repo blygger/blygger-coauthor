@@ -1,7 +1,8 @@
 # Coauthor: a writer/editor agent for a blyg (design, draft)
 
-Session 97, 2026-12-08, Opus 5.5 with Venkat. **Status: draft. Nothing is built.**
-Every decision is answered (§11). C0 started 2026-12-08 (§12). This file moved here from `blygger-spec/docs/coauthor-agent-plan.md` at C0.
+Session 97, 2026-12-08, Opus 5.5 with Venkat. **Status: C0 and C1 built; a first chat
+interface and the two template jobs built in session 98 (§13).** Every decision is
+answered (§11). C0 started 2026-12-08 (§12). This file moved here from `blygger-spec/docs/coauthor-agent-plan.md` at C0.
 
 Coauthor drafts and copyedits for a blyg through the studio's own OAuth. It runs on a
 persistent machine, and other agents can hand it work: the robotics project sending notes
@@ -522,8 +523,68 @@ Every write the agent makes is recorded on the host:
 | C5 | Video and images | The robotics example end to end |
 | C6 | `copyedit` and `revise` | Corrections applied plainly, suggestions as comments; refused on a dirty working copy |
 | C6b | Local mode: the `coauthor` command (`run`, `grant --local`, `status`), loopback grant with state in `~/.local/state/coauthor/`, the `claude-code` provider (local only), the build step for the installed command | `coauthor run write …` on this machine, with no service running, writes a draft through headless `claude -p` on Venkat's plan; the host refuses `claude-code` |
-| C8 | Local web UI behind `coauthor` / `coauthor ui` (loopback, one-time token, Host and Origin checks) | Not scheduled; the command shape and security are fixed in §3.4 |
+| C8 | Local web UI behind `coauthor` / `coauthor ui` (loopback, one-time token, Host and Origin checks) | **Brought forward, session 98 (§13):** the chat and ticket queue at `/app`, in both modes; `npm run local` stands in for the `coauthor` command until C6b |
 | C7 | Ledger observation; `upgrade`; the OpenAI adapter | The ledger names the published version; an upgrade from one tag to the next on the VM |
 
 A ROADMAP row is added when C0 starts: area `studio` until the repository exists, then
 its own.
+
+## 13. Session 98: the chat, the queue and the two templates
+
+Venkat asked (2026-12-09) for a rudimentary chat interface that runs on localhost or behind
+a password on the VM, takes simple commands, keeps work as tickets in a queue, and knows
+the blyg it is working on; templates first for copyediting a whole post and writing a whole
+post from a prompt and notes; the default Claude voice for now, with an empty placeholder
+for his, and no option closed on how style is modelled.
+
+**Built** (pulling pieces of C2, C3, C6 and C8 forward; no MCP, CLI, media or ledger yet):
+
+- **`/app`**: a chat beside the ticket queue. Slash commands (`/write`, `/copyedit`,
+  `/tickets`, `/cancel`, `/context`, `/use`, `/help`) are handled in code; anything else
+  goes to a small router call that either makes a ticket or answers. The ticket worker runs
+  one ticket at a time and reports back into the chat.
+- **Authentication**: host mode adds the app's own password (`COAUTHOR_PASSWORD_HASH`,
+  scrypt) behind exe.dev's gate; local mode binds `127.0.0.1:8765` with a one-time token
+  traded for a cookie, a loopback-only Host check and its own loopback OAuth callback, as
+  §3.4 fixed. Both: an HMAC-signed `SameSite=Lax` cookie keyed by the password, and every
+  POST must come from the app's own origin. `/oauth/callback` stays ungated (state plus
+  PKCE protect it).
+- **Context scaffolding** (`src/context.ts`): one compact system prompt per call, in the
+  layers of §3.5: reference rules and syntax (`prompts/rules.md`, `prompts/syntax.md`),
+  the blyg's facts (manifest title, author, studio version, the grant's scopes and API
+  operations from `/capabilities`), the voice, the house style, recent items with ids, then
+  the job's instructions (`prompts/jobs/*.md`, `prompts/chat.md`). Facts are cached ten
+  minutes.
+- **Voice, left open**: `voice` may be a file or a list of files read in order (a
+  `soul.md` beside a style guide fits without code changes); a file that is only an HTML
+  comment is empty. With none, the prompt asks for a plain default voice and no imitation.
+  Venkat's `voice/voice.md` is now such a placeholder.
+- **`copyedit`** (§6.2): one call returns the whole text plus corrections, suggestions
+  and a summary. Code then refuses the write if any protected token (quote directives,
+  links, `[TK]` scopes, comments, code, display maths) was lost or altered, or if anything
+  was added other than coauthor's own comments (suggest) or `impyrt` spans naming the model
+  that answered (auto). A published item with unpublished changes is refused; the write is
+  conditional on the revision read.
+- **`write`** (§6.1, text only): one call returns kind, text, questions and a summary.
+  Code wraps the whole text once as `[TK]impyrt <model>=…[/TK]` (stripping any wrapper the
+  model wrote itself, found by the live test), puts questions above it as
+  `/* coauthor: … */`, keeps `[[id]]` links only to ids it knows exist (recent items,
+  related search hits, ids in the notes) because links inside `impyrt` resolve at publish,
+  and makes a thread of an over-long fragment.
+- **Models**: the `anthropic` adapter (streaming, adaptive thinking, structured JSON output,
+  server-side refusal fallback "default") and the `claude-code` adapter (local only); one
+  model per function (`write`, `copyedit`, `chat`), `local.models` overriding in local
+  mode. The **daily cost circuit breaker** (exe.dev policy 7) wraps every provider.
+- **The studio check**: each ticket checks the node's `generator` against `minStudio`
+  before anything else.
+
+**Verified:** 43 tests on a fake studio; the live tests against Sonnet 5.5 (copyedit kept
+every directive, link and comment while fixing the grammar; write produced one disclosed
+draft; the router turned "please proofread … and just make the edits" into an `auto`
+copyedit ticket); the UI driven in Chromium at desktop and phone widths, in local mode
+against the real `vgr-blyg` folder, with a free-text answer through `claude-code`.
+
+**Not yet:** no draft has been written on a live blyg (local mode needs its own grant on
+venkateshrao, and the VM needs the deploy and a password); revise (§6.3), MCP (C4), the
+CLI (C6b), media (C5), the ledger (C7), notifications.
+

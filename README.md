@@ -4,8 +4,10 @@ A writer/editor agent for a [blyg](https://blygger.org). It drafts posts and cop
 existing ones through the studio's own OAuth, and other agents can hand it work: notes and
 a video from a lab notebook, a brief from its owner, a copyedit pass on a published item.
 
-**Status: C0.** The host, the service and the isolation check exist. There are no jobs
-yet. The design and the build order are in [`docs/design.md`](docs/design.md).
+**Status: C1, plus a first chat interface.** The OAuth grant per blyg works, and a chat
+page (`/app`) turns requests into tickets in a queue, with two template jobs: `write` a
+whole post from a prompt and notes, and `copyedit` a whole post. The design and the build
+order are in [`docs/design.md`](docs/design.md).
 
 ## The pattern
 
@@ -39,6 +41,42 @@ Each release declares the oldest studio it supports, as `blygger.minStudio` in
 `package.json`. Before every job the agent reads the node's `/capabilities`, and refuses
 a node older than that.
 
+## The chat and the queue
+
+Open `/app`. Talk to coauthor in plain words, or use commands:
+
+- `/write <what the post is about>`, with notes on the following lines (`--thread` or
+  `--fragment` to choose the kind). The result is one draft whose whole text is a disclosed
+  generated span; coauthor's questions go at the top as comments to self.
+- `/copyedit <item id or URL> [auto]`. Corrections are applied plainly. Rephrasings are
+  left as `/* coauthor: suggest … */` comments, or with `auto` made and disclosed as
+  generated spans. It refuses a published item with unpublished changes, and a change that
+  would alter a quote, link, scope, comment or code.
+- `/tickets`, `/cancel <id>`, `/context`, `/use <blyg>`, `/help`.
+
+Every job reads the blyg first, and every model call carries one compact system prompt built
+in layers: the reference rules and syntax (`prompts/`), the blyg's title, studio version
+and what the grant can call (from its manifest and `/capabilities`), the voice files,
+the house style, recent items (so links use real ids), then the job's own instructions.
+With no voice written, coauthor uses a plain default voice. `voice` in `coauthor.json`
+may name one file or a list, and a file that is only an HTML comment counts as empty.
+
+A daily cost circuit breaker (`budget.dailyUsd`, default $5) refuses model calls once the
+day's spend reaches it.
+
+## Running it on your own machine (local mode)
+
+```bash
+npm install
+BLYG_FOLDER=~/path/to/your-blyg-folder npm run local
+```
+
+It listens on `127.0.0.1:8765` only and prints a one-time sign-in link. State, including
+the grant, lives in `~/.local/state/coauthor/`, never in the blyg folder. Connect the blyg
+from the connections page (`/`): local mode registers its own client, with a loopback
+callback. Model calls use `local.models` from `coauthor.json` when present, for example
+the `claude-code` provider, which runs headless `claude -p` on your own Claude login.
+
 ## Running a host
 
 ```bash
@@ -55,7 +93,18 @@ What `deploy/provision.sh` does:
 
 The isolation check asserts that the host holds no account-scoped credential.
 
-Requires Node 24 or later. No dependencies yet.
+Then set a password for the chat: `npm run hash-password` (it reads the password from
+stdin) prints `COAUTHOR_PASSWORD_HASH=…`; put that line, and the model key named in
+`coauthor.json`, in `/srv/coauthor/.env`. Without a password the chat and its API refuse
+every session.
+
+Requires Node 24 or later. One runtime dependency, the Anthropic SDK.
+
+## Tests
+
+`npm test` runs everything against a fake studio and a scripted model. `npm run
+typecheck` checks the types. `npm run test:live` makes real Sonnet calls (a few cents) and
+needs `ANTHROPIC_API_KEY`.
 
 ## License
 

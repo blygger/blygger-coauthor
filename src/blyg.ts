@@ -1,0 +1,105 @@
+// The studio's owner API, as far as coauthor uses it (blygger-studio docs/api.md).
+// Every call is made with the blyg's own grant (owner:read owner:draft). There is no
+// publish, pin, withdraw or delete here, by design: the grant cannot do them and this
+// client does not try.
+import type { BlygConfig } from './config.ts';
+
+export type Item = {
+  id: string;
+  revision: number;
+  kind: 'fragment' | 'thread';
+  status: 'draft' | 'public' | 'private' | 'withdrawn';
+  version: number;
+  contentMd: string;
+  dirty: boolean;
+  updated: string;
+};
+export type SearchHit = { id: string; label: string; excerpt: string; kind: 'fragment' | 'thread'; source: 'mine' | 'imported'; updated: string };
+export type Capabilities = { contractVersion?: string; operations?: Record<string, unknown> | string[]; scopes?: string[] };
+export type Manifest = { title?: string; description?: string; author?: { name?: string; url?: string }; generator?: string };
+
+export class BlygApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const ITEM_ID = /^[0-9a-z]{26}$/;
+
+/** An item id from a bare id or any studio or public URL that ends in one. */
+export function itemIdFrom(input: string): string | undefined {
+  const s = input.trim();
+  if (ITEM_ID.test(s)) return s;
+  const m = /(?:^|[/=#])([0-9a-z]{26})(?:[/?#]|$)/.exec(s);
+  return m?.[1];
+}
+
+export class BlygClient {
+  readonly blyg: BlygConfig;
+  private token: () => Promise<string>;
+  private fetchFn: typeof fetch;
+  constructor(blyg: BlygConfig, token: () => Promise<string>, fetchFn: typeof fetch = fetch) {
+    this.blyg = blyg;
+    this.token = token;
+    this.fetchFn = fetchFn;
+  }
+
+  private url(path: string): URL {
+    return new URL(path.replace(/^\//, ''), this.blyg.api.replace(/\/?$/, '/'));
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown, query?: Record<string, string | number | undefined>): Promise<T> {
+    const url = this.url(path);
+    for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
+    const res = await this.fetchFn(url, {
+      method,
+      headers: { authorization: `Bearer ${await this.token()}`, accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) throw new BlygApiError(`${method} ${path} answered ${res.status}: ${String(data.error ?? 'no detail')}`, res.status, typeof data.code === 'string' ? data.code : undefined);
+    return data as T;
+  }
+
+  async manifest(): Promise<Manifest> {
+    const res = await this.fetchFn(new URL('blyg.json', this.blyg.origin), { headers: { accept: 'application/json' } });
+    if (!res.ok) throw new BlygApiError(`manifest answered ${res.status}`, res.status);
+    return (await res.json()) as Manifest;
+  }
+
+  capabilities(): Promise<Capabilities> {
+    return this.call('GET', '/capabilities');
+  }
+
+  getItem(id: string): Promise<Item> {
+    return this.call('GET', `/items/${encodeURIComponent(id)}`);
+  }
+
+  async recentItems(limit = 12): Promise<Item[]> {
+    const page = await this.call<{ items: Item[] }>('GET', '/items', undefined, { status: 'public', limit });
+    return page.items;
+  }
+
+  async search(q: string, limit = 8): Promise<SearchHit[]> {
+    const page = await this.call<{ items: SearchHit[] }>('GET', '/search', undefined, { q, source: 'mine', limit });
+    return page.items;
+  }
+
+  createDraft(kind: 'fragment' | 'thread', contentMd: string): Promise<Item> {
+    return this.call('POST', '/items', { mode: 'blank', kind, contentMd });
+  }
+
+  /** A conditional edit of the working copy: a stale revision answers 409 and changes nothing. */
+  updateText(id: string, contentMd: string, expectedRevision: number): Promise<Item> {
+    return this.call('PATCH', `/items/${encodeURIComponent(id)}`, { contentMd, expectedRevision });
+  }
+
+  /** Where the owner opens an item in the studio. */
+  studioUrl(id: string): string {
+    return new URL(`studio/edit/${id}`, this.blyg.origin).href;
+  }
+}

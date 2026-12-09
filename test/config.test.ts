@@ -15,9 +15,9 @@ const base = { agent: { host: 'https://agent.example.test' }, models: {} };
 
 test('each blyg is a venue with its own folder, and the voice defaults to the author', () => {
   const config = loadConfig(folderWith({ ...base, blygs: [blyg('one'), blyg('two', { folder: 'venues/two', voice: 'voice/other.md' })] }));
-  assert.deepEqual(venue(config.blygs[0]), { folder: 'blygs/one', house: 'blygs/one/house.md', examples: 'blygs/one/examples', voice: 'voice/voice.md', byline: 'owner' });
+  assert.deepEqual(venue(config.blygs[0]), { folder: 'blygs/one', house: 'blygs/one/house.md', examples: 'blygs/one/examples', voice: ['voice/voice.md'], byline: 'owner' });
   assert.equal(venue(config.blygs[1]).house, 'venues/two/house.md');
-  assert.equal(venue(config.blygs[1]).voice, 'voice/other.md');
+  assert.deepEqual(venue(config.blygs[1]).voice, ['voice/other.md']);
 });
 
 test('a job must name its blyg once there is more than one', () => {

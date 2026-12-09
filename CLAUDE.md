@@ -37,5 +37,28 @@ This runs as `exedev` from its own checkout, because `/srv/coauthor` is closed t
 
 ## Tests
 
-`npm test` (Node's own runner). No dependencies yet. When the first one arrives, run
-`xattr -w com.dropbox.ignored 1 node_modules` (`devops/warnings-node.md`).
+- `npm test` (Node's own runner) uses the fake studio (`test/fake-studio.ts`) and
+  `FakeProvider`; no network, no model.
+- `npm run typecheck` (tsc, `erasableSyntaxOnly`). **No constructor parameter properties**
+  (`constructor(private x)`): Node's type stripping, which runs `src/*.ts` directly, refuses
+  them at runtime. Declare fields and assign them.
+- `npm run test:live`: real Sonnet calls, skipped unless `COAUTHOR_LIVE=1`. Use the dev
+  key: `ANTHROPIC_API_KEY="$(grep '^ANTHROPIC_KEY_BLYGGER=' ../../.env.keys | cut -d= -f2-)" npm run test:live`.
+- `node_modules` carries `com.dropbox.ignored` (`devops/warnings-node.md`); re-run
+  `xattr -w com.dropbox.ignored 1 node_modules` after deleting it.
+
+## Running
+
+- **Local:** `BLYG_FOLDER=../../Publishing/vgr-blyg npm run local`, then open the printed
+  link (single use). State goes to `~/.local/state/coauthor/` (override with
+  `COAUTHOR_STATE`). Model calls use `local.models` (Venkat's: `claude-code`, Sonnet).
+- **Host:** the service needs `COAUTHOR_PASSWORD_HASH` in `/srv/coauthor/.env`
+  (`npm run hash-password`). `provision.sh` now runs `npm ci --omit=dev`.
+
+## Layout
+
+`src/server.ts` routes; `src/auth.ts` sessions; `src/coauthor.ts` runtime and chat;
+`src/tickets.ts` queue and worker; `src/jobs.ts` the `write` and `copyedit` templates and
+their structure checks; `src/context.ts` the system prompt layers; `src/blyg.ts` the studio
+API; `src/model.ts` providers and the cost breaker; `prompts/` the reference instructions
+(rules, syntax, chat, `jobs/*.md`), which update with the agent.
