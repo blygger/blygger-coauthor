@@ -22,6 +22,8 @@ BLYG_REPO="${BLYG_REPO:-}"
 ROOT=/srv/coauthor
 
 as_coauthor() { sudo -u coauthor -H "$@"; }
+# /srv/coauthor is closed to the provisioning user, so every test of a path in it runs
+# under sudo.
 
 # 1. The service user.
 if ! id coauthor >/dev/null 2>&1; then
@@ -45,7 +47,7 @@ fi
 /opt/node/bin/node --version
 
 # 3. The agent, public, over HTTPS.
-if [ ! -d "$ROOT/app/.git" ]; then
+if ! sudo test -d "$ROOT/app/.git"; then
   as_coauthor git clone --quiet "$APP_REPO" "$ROOT/app"
 else
   as_coauthor git -C "$ROOT/app" pull --quiet --ff-only
@@ -53,7 +55,7 @@ fi
 
 # 4. The blyg folder's read-only deploy key.
 key="$ROOT/.ssh/blyg_deploy"
-if [ ! -f "$key" ]; then
+if ! sudo test -f "$key"; then
   as_coauthor ssh-keygen -q -t ed25519 -N '' -C "coauthor@$(hostname) blyg folder, read-only" -f "$key"
 fi
 as_coauthor tee "$ROOT/.ssh/config" >/dev/null <<EOF
@@ -68,7 +70,7 @@ sudo chmod 600 "$ROOT/.ssh/config"
 
 if [ -n "$BLYG_REPO" ]; then
   alias_url="${BLYG_REPO/git@github.com:/github-blyg:}"
-  if [ ! -d "$ROOT/blyg/.git" ]; then
+  if ! sudo test -d "$ROOT/blyg/.git"; then
     if ! as_coauthor git clone --quiet "$alias_url" "$ROOT/blyg"; then
       echo "Add this public key to $BLYG_REPO as a READ-ONLY deploy key, then run again:"
       sudo cat "$key.pub"
@@ -83,7 +85,7 @@ else
 fi
 
 # 5. The environment file: created empty if absent, never overwritten.
-if [ ! -f "$ROOT/.env" ]; then
+if ! sudo test -f "$ROOT/.env"; then
   sudo install -o coauthor -g coauthor -m 600 /dev/null "$ROOT/.env"
 fi
 
