@@ -584,7 +584,17 @@ draft; the router turned "please proofread … and just make the edits" into an 
 copyedit ticket); the UI driven in Chromium at desktop and phone widths, in local mode
 against the real `vgr-blyg` folder, with a free-text answer through `claude-code`.
 
-**Not yet:** no draft has been written on a live blyg (local mode needs its own grant on
+**Later the same session (2026-12-09):** deployed to `coauthor.exe.xyz` with a password;
+the first live draft (`/write 3 elephant jokes`) published by Venkat's hand; then the
+**`inbox` job** (`src/inbox.ts`): `/inbox <entry> <instructions>` pulls the blyg folder,
+polishes `post.md` with the brief, links related items found by the instructions' content
+words, and code refuses any change to a number, a `media/` reference or a comment, moves
+comments above one `[TK]impyrt=` span (no model named: the drafting agent's is unknown),
+uploads images into the draft and leaves video and sound out with a note. Its first run
+made the lidar lab-notebook post (`5h870ecavkk2mnv24vy1jjnppn`, six images, $0.055).
+Video waits on the studio (ROADMAP row 190); publishing stays the owner's (Fable brief).
+
+**Not yet, as first written:** no draft has been written on a live blyg (local mode needs its own grant on
 venkateshrao, and the VM needs the deploy and a password); revise (§6.3), MCP (C4), the
 CLI (C6b), media (C5), the ledger (C7), notifications.
 
