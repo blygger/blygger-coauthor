@@ -14,7 +14,9 @@ to read and publish.
   must appear unchanged in your text. Code checks this.
 - **Images stay where they are.** Keep every `![alt](path)` line with its path exactly as
   written; you may improve the alt text, but keep any numbers in it. Keep links to local files (`media/…`) exactly
-  as written too; code deals with them after you. Code checks this.
+  as written too. After you, code uploads every image into the draft and swaps in its
+  URL, and leaves out video and sound with a note of its own, so do not ask the owner to
+  upload media or mention a sync step. Code checks this.
 - **Links to earlier posts:** when the instructions ask for one, or one fits naturally,
   link with `[[id]]` or `[[id | words]]` to an item from the related list only. Put it
   where a reader would want it, usually where the earlier work is first mentioned. If
