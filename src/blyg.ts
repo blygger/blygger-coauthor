@@ -98,6 +98,22 @@ export class BlygClient {
     return this.call('PATCH', `/items/${encodeURIComponent(id)}`, { contentMd, expectedRevision });
   }
 
+  /** Uploads an image into a draft's text (`inline`), conditional on the item's revision.
+   *  The studio takes png, jpg, gif, webp and svg up to 5 MB; attaching to a published
+   *  item needs owner:publish, so coauthor attaches only to drafts. */
+  async uploadMedia(itemId: string, expectedRevision: number, file: { name: string; mime: string; bytes: Uint8Array }, alt?: string): Promise<{ id: string; url: string; revision: number }> {
+    const form = new FormData();
+    form.set('file', new Blob([new Uint8Array(file.bytes)], { type: file.mime }), file.name);
+    form.set('itemId', itemId);
+    form.set('expectedRevision', String(expectedRevision));
+    form.set('inline', 'true');
+    if (alt) form.set('alt', alt);
+    const res = await this.fetchFn(this.url('/media'), { method: 'POST', headers: { authorization: `Bearer ${await this.token()}`, accept: 'application/json' }, body: form });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) throw new BlygApiError(`POST /media answered ${res.status}: ${String(data.error ?? 'no detail')}`, res.status, typeof data.code === 'string' ? data.code : undefined);
+    return { id: String(data.id), url: String(data.url), revision: typeof data.revision === 'number' ? data.revision : expectedRevision + 1 };
+  }
+
   /** Where the owner opens an item in the studio. */
   studioUrl(id: string): string {
     return new URL(`studio/edit/${id}`, this.blyg.origin).href;

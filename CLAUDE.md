@@ -59,6 +59,7 @@ This runs as `exedev` from its own checkout, because `/srv/coauthor` is closed t
 
 `src/server.ts` routes; `src/auth.ts` sessions; `src/coauthor.ts` runtime and chat;
 `src/tickets.ts` queue and worker; `src/jobs.ts` the `write` and `copyedit` templates and
-their structure checks; `src/context.ts` the system prompt layers; `src/blyg.ts` the studio
+their structure checks; `src/inbox.ts` the `inbox` job (pull, polish, number/media/comment
+checks, image upload); `src/context.ts` the system prompt layers; `src/blyg.ts` the studio
 API; `src/model.ts` providers and the cost breaker; `prompts/` the reference instructions
 (rules, syntax, chat, `jobs/*.md`), which update with the agent.

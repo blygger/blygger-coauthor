@@ -52,6 +52,12 @@ Open `/app`. Talk to coauthor in plain words, or use commands:
   left as `/* coauthor: suggest … */` comments, or with `auto` made and disclosed as
   generated spans. It refuses a published item with unpublished changes, and a change that
   would alter a quote, link, scope, comment or code.
+- `/inbox` lists the draft posts waiting in the blyg folder's `inbox/` (each a folder with
+  a `post.md`, an optional `brief.md` and `media/`); `/inbox <entry> <instructions>`
+  polishes one into a studio draft. The model may not change a number, an image or a
+  comment (code checks); images up to 5 MB are uploaded into the draft; video and sound
+  are left out with a note, since the studio takes images only. The whole text is
+  disclosed as generated, with no model named, because the drafting agent's is unknown.
 - `/tickets`, `/cancel <id>`, `/context`, `/use <blyg>`, `/help`.
 
 Every job reads the blyg first, and every model call carries one compact system prompt built

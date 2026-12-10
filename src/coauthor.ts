@@ -6,6 +6,7 @@ import type { Grant } from './oauth.ts';
 import { BlygClient, itemIdFrom } from './blyg.ts';
 import { FactsCache, loadHouse, loadVoice, systemPrompt } from './context.ts';
 import { runCopyedit, runWrite, type JobContext } from './jobs.ts';
+import { listInbox, runInbox } from './inbox.ts';
 import { CostBreaker, makeProvider, metered, type Provider } from './model.ts';
 import { JsonStore } from './store.ts';
 import { TicketQueue, Worker, type Ticket, type TicketInput } from './tickets.ts';
@@ -29,6 +30,7 @@ const HELP = [
   'What coauthor can do here:',
   '• /write <what the post is about> — a new draft. Put notes on the following lines. Add --thread or --fragment to choose the kind.',
   '• /copyedit <item id or URL> — corrections applied, rephrasings left as suggestions. Add auto to make the rephrasings too, disclosed as generated.',
+  '• /inbox — what is waiting in the blyg folder\'s inbox. /inbox <entry> <instructions> — polish that draft into a studio draft, images uploaded.',
   '• /tickets — the queue. /cancel <ticket id> — cancel a queued ticket.',
   '• /context — what coauthor knows about this blyg. /use <blyg> — switch blyg.',
   'Or just say what you want. coauthor turns requests into tickets and answers questions. It never publishes.',
@@ -38,11 +40,12 @@ const nullable = (s: Record<string, unknown>) => ({ anyOf: [s, { type: 'null' }]
 const ROUTER_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['action', 'reply', 'kind', 'itemId', 'mode', 'prompt', 'notes', 'postKind'],
+  required: ['action', 'reply', 'kind', 'itemId', 'mode', 'prompt', 'notes', 'postKind', 'inboxEntry'],
   properties: {
     action: { type: 'string', enum: ['ticket', 'reply'] },
     reply: { type: 'string' },
-    kind: nullable({ type: 'string', enum: ['copyedit', 'write'] }),
+    kind: nullable({ type: 'string', enum: ['copyedit', 'write', 'inbox'] }),
+    inboxEntry: nullable({ type: 'string' }),
     itemId: nullable({ type: 'string' }),
     mode: nullable({ type: 'string', enum: ['suggest', 'auto'] }),
     prompt: nullable({ type: 'string' }),
@@ -108,7 +111,9 @@ export class Coauthor {
     log(`context: ${ctx.facts.title}, studio ${ctx.facts.studio ?? 'unknown'}, ${ctx.voice.length ? `voice from ${ctx.voice.map(v => v.path).join(', ')}` : 'default voice (no voice file yet)'}, model ${ctx.provider.model}`);
     const result = t.input.kind === 'copyedit'
       ? await runCopyedit(ctx, { itemId: t.input.itemId, mode: t.input.mode })
-      : await runWrite(ctx, { prompt: t.input.prompt, notes: t.input.notes, kind: t.input.postKind });
+      : t.input.kind === 'inbox'
+        ? await runInbox({ ...ctx, folder: this.opts.folder }, { name: t.input.name, instructions: t.input.instructions })
+        : await runWrite(ctx, { prompt: t.input.prompt, notes: t.input.notes, kind: t.input.postKind });
     const cost = this.breaker.spentToday() - before;
     this.say(this.report(t, result), t.id);
     return { result, cost };
@@ -116,7 +121,7 @@ export class Coauthor {
 
   private report(t: Ticket, r: import('./jobs.ts').JobResult): string {
     const lines = [`${t.id} done. ${r.summary}`.trim()];
-    if (t.input.kind === 'write') lines.push(`Draft: ${r.url}`);
+    if (t.input.kind !== 'copyedit') lines.push(`Draft: ${r.url}`);
     else lines.push(r.changed ? `Edited: ${r.url}` : 'No changes were needed.');
     if (r.questions?.length) lines.push(`Questions left in the draft: ${r.questions.length}.`);
     if (r.suggestions?.length) lines.push(`Suggestions: ${r.suggestions.length}.`);
@@ -204,6 +209,17 @@ export class Coauthor {
         this.enqueue({ kind: 'copyedit', itemId, mode }, caller);
         return;
       }
+      case '/inbox': {
+        const [name, ...instr] = words;
+        if (!name) {
+          const have = listInbox(this.opts.folder);
+          this.say(have.length ? `In the inbox:\n${have.map(n => `• ${n}`).join('\n')}\n/inbox <entry> <instructions> turns one into a draft.` : 'The inbox is empty (as of the last pull of the blyg folder).');
+          return;
+        }
+        const instructions = [instr.join(' '), ...lines].join('\n').trim() || 'Copyedit and polish it into a post.';
+        this.enqueue({ kind: 'inbox', name, instructions }, caller);
+        return;
+      }
       case '/write': {
         let postKind: 'fragment' | 'thread' | undefined;
         const ws = words.filter(w => {
@@ -228,12 +244,19 @@ export class Coauthor {
     const tickets = this.queue.all().slice(-5).map(t => `${t.id} ${t.status} ${t.title}${t.error ? ` (${t.error})` : ''}`).join('\n');
     const out = await ctx.provider.complete({
       system: systemPrompt({ ...ctx, job: 'chat' }),
-      prompt: `Recent conversation:\n${recent}\n\nRecent tickets:\n${tickets || 'none'}\n\nThe owner's latest message:\n${text}`,
+      prompt: `Recent conversation:\n${recent}\n\nRecent tickets:\n${tickets || 'none'}\n\nInbox entries:\n${listInbox(this.opts.folder).join('\n') || 'none'}\n\nThe owner's latest message:\n${text}`,
       schema: ROUTER_SCHEMA,
       effort: 'low',
       maxTokens: 8000,
     });
-    const a = out.json as { action: string; reply: string; kind: string | null; itemId: string | null; mode: string | null; prompt: string | null; notes: string | null; postKind: string | null };
+    const a = out.json as { action: string; reply: string; kind: string | null; itemId: string | null; mode: string | null; prompt: string | null; notes: string | null; postKind: string | null; inboxEntry: string | null };
+    if (a.action === 'ticket' && a.kind === 'inbox') {
+      const name = a.inboxEntry?.trim();
+      if (!name || !listInbox(this.opts.folder).includes(name)) { this.say(a.reply || 'Which inbox entry? /inbox lists them.'); return; }
+      if (a.reply) this.say(a.reply);
+      this.enqueue({ kind: 'inbox', name, instructions: a.prompt?.trim() || text }, caller);
+      return;
+    }
     if (a.action === 'ticket' && a.kind === 'copyedit') {
       const itemId = itemIdFrom(a.itemId ?? '');
       if (!itemId) { this.say(a.reply || 'Which item should I copyedit? Give its id or URL.'); return; }

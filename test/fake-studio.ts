@@ -21,6 +21,7 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
   let grantExpires = 0;
   const items = new Map<string, FakeItem>();
   const writes: Array<{ method: string; id: string; contentMd: string }> = [];
+  const uploads: Array<{ id: string; itemId: string; name: string; mime: string; bytes: number; alt?: string }> = [];
   let seq = 0;
   const newItemId = () => `${(++seq).toString(36).padStart(4, '0')}${'x'.repeat(22)}`;
 
@@ -123,6 +124,19 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
         writes.push({ method: 'PATCH', id: item.id, contentMd: body.contentMd });
         return Response.json(item);
       }
+      if (rest === '/media' && req.method === 'POST') {
+        const form = await req.formData();
+        const file = form.get('file');
+        const item = items.get(String(form.get('itemId')));
+        if (!(file instanceof Blob) || !item) return Response.json({ error: 'bad upload' }, { status: 400 });
+        if (!['image/png', 'image/jpeg'].includes(file.type)) return Response.json({ error: 'unsupported type' }, { status: 415 });
+        if (Number(form.get('expectedRevision')) !== item.revision) return Response.json({ error: 'revision conflict' }, { status: 409 });
+        if (item.status !== 'draft' && !scope.includes('owner:publish')) return Response.json({ error: 'owner:publish required' }, { status: 403 });
+        item.revision += 1;
+        const id = `m${uploads.length}`;
+        uploads.push({ id, itemId: item.id, name: (file as File).name, mime: file.type, bytes: (await file.arrayBuffer()).byteLength, alt: form.get('alt')?.toString() });
+        return Response.json({ id, url: `${ORIGIN}media/${id}/x.${file.type === 'image/png' ? 'png' : 'jpg'}`, mime: file.type, revision: item.revision }, { status: 201 });
+      }
       if (rest === '/search') {
         const q = (url.searchParams.get('q') ?? '').toLowerCase();
         const hits = [...items.values()].filter(i => i.status === 'public' && q.split(/\s+/).some(w => w.length > 2 && i.contentMd.toLowerCase().includes(w)));
@@ -157,5 +171,5 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
     return full;
   }
 
-  return { fetch: fetchFn, consent, counts, items, writes, seed };
+  return { fetch: fetchFn, consent, counts, items, writes, uploads, seed };
 }

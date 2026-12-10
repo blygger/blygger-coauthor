@@ -150,7 +150,7 @@ export function voiceSection(voice: VoiceSource[]): string {
 }
 
 /** The system prompt for one call. `job` names prompts/jobs/<job>.md, or 'chat'. */
-export function systemPrompt(opts: { facts: BlygFacts; voice: VoiceSource[]; house: string; job: 'copyedit' | 'write' | 'chat' }): string {
+export function systemPrompt(opts: { facts: BlygFacts; voice: VoiceSource[]; house: string; job: 'copyedit' | 'write' | 'inbox' | 'chat' }): string {
   const { facts, voice, house, job } = opts;
   const jobText = job === 'chat' ? readPrompt('chat.md') : readPrompt(`jobs/${job}.md`);
   return [

@@ -6,11 +6,12 @@ import { randomBytes } from 'node:crypto';
 import type { JsonStore } from './store.ts';
 import type { JobResult } from './jobs.ts';
 
-export type TicketKind = 'copyedit' | 'write';
+export type TicketKind = 'copyedit' | 'write' | 'inbox';
 export type TicketStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type TicketInput =
   | { kind: 'copyedit'; itemId: string; mode: 'suggest' | 'auto' }
-  | { kind: 'write'; prompt: string; notes?: string; postKind?: 'fragment' | 'thread' };
+  | { kind: 'write'; prompt: string; notes?: string; postKind?: 'fragment' | 'thread' }
+  | { kind: 'inbox'; name: string; instructions: string };
 
 export type Ticket = {
   id: string;
@@ -31,6 +32,7 @@ export const newId = () => `t-${randomBytes(4).toString('hex')}`;
 
 export function titleFor(input: TicketInput): string {
   if (input.kind === 'copyedit') return `Copyedit ${input.itemId} (${input.mode})`;
+  if (input.kind === 'inbox') return `Inbox ${input.name}`;
   const p = input.prompt.replace(/\s+/g, ' ').trim();
   return `Write: ${p.length > 60 ? p.slice(0, 57) + '…' : p}`;
 }
