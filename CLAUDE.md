@@ -58,6 +58,9 @@ This runs as `exedev` from its own checkout, because `/srv/coauthor` is closed t
   it is on disk (no `git pull`). State goes to `~/.local/state/coauthor/` (override with
   `COAUTHOR_STATE`). Model calls use `local.models` (Venkat's: `claude-code`, Sonnet), so
   they bill the owner's plan through headless `claude -p`. Exit 0 means a draft exists.
+- **Digests (§15):** `digests` in `coauthor.json`. The VM's service runs them on schedule;
+  locally, `coauthor run digest --due` from cron or launchd (`coauthor schedule` prints the
+  entry), `coauthor run digest --dry-run` to see what a period covers. Chat: `/digest [dry]`.
 - **Host:** the service needs `COAUTHOR_PASSWORD_HASH` in `/srv/coauthor/.env`
   (`npm run hash-password`). `provision.sh` now runs `npm ci --omit=dev`.
 
@@ -65,7 +68,7 @@ This runs as `exedev` from its own checkout, because `/srv/coauthor` is closed t
 
 `src/cli.ts` the local `coauthor` command; `src/server.ts` routes and `serve()`; `src/auth.ts` sessions; `src/coauthor.ts` runtime and chat;
 `src/tickets.ts` queue and worker; `src/jobs.ts` the `write` and `copyedit` templates and
-their structure checks; `src/inbox.ts` the `inbox` job (pull, polish, number/media/comment
+their structure checks; `src/digest.ts` scheduled digests (lookup, quotes, words, check) and `src/schedule.ts` their times; `src/inbox.ts` the `inbox` job (pull, polish, number/media/comment
 checks, image upload); `src/context.ts` the system prompt layers; `src/blyg.ts` the studio
 API; `src/model.ts` providers and the cost breaker; `prompts/` the reference instructions
 (rules, syntax, chat, `jobs/*.md`), which update with the agent.

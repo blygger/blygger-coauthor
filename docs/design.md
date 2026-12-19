@@ -625,3 +625,47 @@ gateway also serves OpenAI, xAI, Google and open models through OpenAI-style API
 need an adapter not yet written. So the provider choice per deployment is: `anthropic`
 (a key; anywhere), `exe-gateway` (exe.dev VMs), and `claude-code` (local only). Venkat's
 VM moved to the gateway on 2026-12-19, and his local runs stay on `claude-code`.
+
+## 15. Session 103: scheduled digests
+
+Venkat asked (2026-12-19) for a Saturday-morning post summarising the past week of his
+blygs: a thread with a generated title phrase and theme list, then the new items and the
+majorly updated ones, each with a summary line, a date and a quote. The lookup was to be
+mechanical, with only the words model-driven. It is built as a generic feature, `digests`
+in `coauthor.json`, the same in both deployments.
+
+- **Configuration.** Each digest has a `name`, the `blyg` it drafts on, its `sources`
+  (default: that blyg), a `schedule` (`every` day, week or month, a `day`, a `time`, an
+  IANA `timezone`), a `title` template (`{dd} {d} {Mon} {MON} {Month} {yy} {yyyy}` and the
+  required `{highlight}`), `quoteWholeUnder` (300), `themeWords` (50), `sections`,
+  `showTime` and `maxItems` (40; later items are listed as links).
+- **Period.** From the previous scheduled instant (exclusive) to the latest one at or
+  before now (inclusive), computed in the schedule's timezone (`src/schedule.ts`; DST
+  holds the wall-clock time).
+- **Lookup (code).** Public items, newest `updated` first, scanned until one is older
+  than the period. NEW: version 1 was published in the period. UPDATED: version 1 came
+  before the period, and a version in it has a change note whose first word is "major",
+  or the studio's classifier called it `major`. The version described is the latest one
+  as of the period's end, and an item withdrawn by then is left out. Coauthor's own
+  digests are left out twice: by the ids it recorded, and by a heading that matches the
+  title template, so a digest drafted by another deployment is caught as well.
+- **Quotes (code).** An item whose text is under `quoteWholeUnder` characters is
+  transcluded whole. For a longer one, code numbers the sentences of its own paragraphs
+  (no quoted layers, headings or code), the model picks a run of them in one paragraph,
+  and code copies those words, markdown-escaped, into `![[id]]` + `> passage`.
+- **Words (model, the `digest` function, falling back to `write`).** The highlight phrase,
+  the theme phrases and one summary line per item, each a `[TK]impyrt <model>=…[/TK]` span.
+  No directive is ever inside a scope.
+- **Check (studio).** `POST /preview` (owner:draft) judges every quote. A refused passage
+  falls back to a plain `[[id]]` link, with a `/* coauthor: */` note above the thread.
+- **Draft.** One thread draft on the digest's blyg. Publishing stays the owner's. A quiet
+  period writes nothing and calls no model.
+- **Running.** In host mode the service ticks every five minutes. A digest whose latest
+  period has not been attempted, and ended less than two days ago, is claimed and
+  queued as a ticket (caller `schedule`). A failed run is not retried by the clock. In
+  local mode the owner's cron or launchd job runs `coauthor run digest --due`, hourly (`coauthor
+  schedule [--launchd]` prints the entry); the schedule itself stays in `coauthor.json`.
+  `/digest [name] [dry]` in the chat and `coauthor run digest [NAME] [--dry-run]` run the
+  latest period on demand, and a dry run lists without a model call or a claim.
+- **State.** `digests.json` in the state directory: each digest's last attempted period
+  and its runs (period, draft id).

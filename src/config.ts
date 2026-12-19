@@ -2,6 +2,8 @@
 // writes it. Key values are not here: `key` fields name environment variables on the host.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkDigest, type DigestConfig } from './digest.ts';
+import { checkSchedule } from './schedule.ts';
 
 /** One blyg coauthor writes for (docs/design.md §3.5). Each is a venue with its own
  *  grant, house style and examples; `voice` is whose voice it writes in, which is the
@@ -31,6 +33,8 @@ export type Config = {
   local?: { models?: Record<string, ModelConfig> };
   copyedit?: { defaultMode?: 'suggest' | 'auto' };
   notify?: { channel?: string };
+  /** Recurring digests of the owner's posts (design §15). */
+  digests?: DigestConfig[];
   /** The daily cost circuit breaker (exe.dev policy 7). Default $5 a day. */
   budget?: { dailyUsd?: number };
 };
@@ -52,6 +56,13 @@ export function loadConfig(folder = process.env.BLYG_FOLDER ?? ''): Config {
     for (const value of paths) {
       if (value !== undefined && (value.startsWith('/') || value.split('/').includes('..'))) throw new Error(`blyg ${blyg.name}: ${value === blyg.folder ? 'folder' : 'voice'} must stay inside the blyg folder`);
     }
+  }
+  const seen = new Set<string>();
+  for (const d of config.digests ?? []) {
+    const problem = checkDigest(d, config.blygs.map(b => b.name)) ?? checkSchedule(d.schedule);
+    if (problem) throw new Error(`coauthor.json digests: ${problem}`);
+    if (seen.has(d.name)) throw new Error(`coauthor.json digests: ${d.name} is listed twice`);
+    seen.add(d.name);
   }
   return config;
 }

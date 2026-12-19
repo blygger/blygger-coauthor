@@ -14,6 +14,20 @@ export type Item = {
   dirty: boolean;
   updated: string;
 };
+/** A published version, as `GET /items/{id}/versions` lists it (newest first). */
+export type Version = {
+  kind: 'fragment' | 'thread' | 'withdrawn';
+  itemId: string;
+  version: number;
+  contentMd: string;
+  contentHtml: string;
+  publishedAt: string;
+  note: string | null;
+  /** Studio-private: the change classifier's category, when it ran. */
+  changeClass?: { category: 'refresh' | 'typo' | 'minor' | 'major' | null } | null;
+};
+export type Page<T> = { items: T[]; page: { limit: number; nextCursor: string | null } };
+export type PreviewIssue = { id?: string; directive?: string; reason?: string };
 export type SearchHit = { id: string; label: string; excerpt: string; kind: 'fragment' | 'thread'; source: 'mine' | 'imported'; updated: string };
 export type Capabilities = { contractVersion?: string; operations?: Record<string, unknown> | string[]; scopes?: string[] };
 export type Manifest = { title?: string; description?: string; author?: { name?: string; url?: string }; generator?: string };
@@ -82,6 +96,30 @@ export class BlygClient {
   async recentItems(limit = 12): Promise<Item[]> {
     const page = await this.call<{ items: Item[] }>('GET', '/items', undefined, { status: 'public', limit });
     return page.items;
+  }
+
+  /** One page of items, newest `updated` first. */
+  listItems(query: { status?: Item['status']; limit?: number; cursor?: string }): Promise<Page<Item>> {
+    return this.call('GET', '/items', undefined, query);
+  }
+
+  /** Every published version of an item, newest first, following the cursor. */
+  async versions(id: string): Promise<Version[]> {
+    const all: Version[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.call<Page<Version>>('GET', `/items/${encodeURIComponent(id)}/versions`, undefined, { limit: 100, cursor });
+      all.push(...page.items);
+      cursor = page.page?.nextCursor ?? undefined;
+    } while (cursor);
+    return all;
+  }
+
+  /** What publishing this text would do, without writing anything: errors name each
+   *  directive or quote the studio would refuse. */
+  async preview(contentMd: string, kind: 'fragment' | 'thread'): Promise<{ errors: PreviewIssue[]; linkErrors: PreviewIssue[] }> {
+    const r = await this.call<{ errors?: PreviewIssue[]; linkErrors?: PreviewIssue[] }>('POST', '/preview', { contentMd, kind });
+    return { errors: r.errors ?? [], linkErrors: r.linkErrors ?? [] };
   }
 
   async search(q: string, limit = 8): Promise<SearchHit[]> {

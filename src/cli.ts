@@ -8,6 +8,8 @@
 //   coauthor run inbox ENTRY [--instructions TEXT]   polish an inbox draft into a studio draft
 //   coauthor run write --brief PATH [--notes PATH] [--thread|--fragment]
 //   coauthor run copyedit --item ID [--mode suggest|auto]
+//   coauthor run digest [NAME] [--due] [--dry-run]   the latest period's digest (--due: only digests not yet run)
+//   coauthor schedule [--launchd]                    a crontab line (or launchd job) that runs due digests
 //   coauthor inbox                                   list the inbox
 //   coauthor grant                                   connect this machine to the blyg (loopback consent)
 //   coauthor status                                  grants, deadlines, studio versions
@@ -17,12 +19,13 @@
 // 1 when it failed, 2 for a usage error.
 import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { chooseBlyg, loadConfig, type Config } from './config.ts';
 import { createApp, health, LOCAL_PORT, serve, stateDir, type App } from './server.ts';
 import { Auth } from './auth.ts';
 import { listInbox } from './inbox.ts';
+import { dueDigests } from './digest.ts';
 import { checkStudio } from './studio.ts';
 import { connectedPage, problemPage } from './pages.ts';
 import type { Ticket, TicketInput } from './tickets.ts';
@@ -35,6 +38,9 @@ const USAGE = `coauthor — the blyg writer/editor agent, local mode (it never p
   coauthor run inbox ENTRY [--instructions TEXT]  polish inbox/ENTRY into a studio draft
   coauthor run write --brief PATH [--notes PATH] [--thread|--fragment]
   coauthor run copyedit --item ID [--mode suggest|auto]
+  coauthor run digest [NAME] [--due] [--dry-run]  draft the latest period's digest
+                                                  (--due: only those not yet run; --dry-run: list, no model)
+  coauthor schedule [--launchd]                   print a crontab line (or launchd job) for due digests
   coauthor inbox                                  list the inbox entries
   coauthor grant                                  connect this machine to the blyg
   coauthor status                                 grant, deadline and studio version
@@ -62,7 +68,7 @@ export function parseArgs(argv: string[]): Parsed {
       const v = inline ?? argv[++i];
       if (v === undefined || (inline === undefined && v.startsWith('--'))) throw new UsageError(`--${name} needs a value`);
       flags[name] = v;
-    } else if (['json', 'thread', 'fragment', 'help', 'local'].includes(name)) {
+    } else if (['json', 'thread', 'fragment', 'help', 'local', 'due', 'dry-run', 'launchd'].includes(name)) {
       flags[name] = true;
     } else {
       throw new UsageError(`unknown flag --${name}`);
@@ -100,7 +106,7 @@ export function jobInput(p: Parsed): TicketInput {
     if (mode !== 'suggest' && mode !== 'auto') throw new UsageError('--mode is suggest or auto');
     return { kind: 'copyedit', itemId: item, mode };
   }
-  throw new UsageError(`run what? inbox, write or copyedit (not ${kind ?? 'nothing'})`);
+  throw new UsageError(`run what? inbox, write, copyedit or digest (not ${kind ?? 'nothing'})`);
 }
 
 type Out = { log: (s: string) => void; err: (s: string) => void };
@@ -133,6 +139,7 @@ export function report(t: Ticket): string[] {
 }
 
 async function run(p: Parsed, out: Out, app?: App): Promise<number> {
+  if (p.args[0] === 'digest') return digest(p, out, app);
   const input = jobInput(p);
   const folder = folderOf(p);
   const config = loadConfig(folder);
@@ -154,6 +161,68 @@ async function run(p: Parsed, out: Out, app?: App): Promise<number> {
     else out.err(`failed: ${message}`);
     return 1;
   }
+}
+
+/** `run digest`: the latest period now, or with --due every digest whose latest period
+ *  has not run yet (what a cron or launchd job calls, hourly or daily). */
+async function digest(p: Parsed, out: Out, app?: App): Promise<number> {
+  const folder = folderOf(p);
+  const config = loadConfig(folder);
+  app ??= localApp(config, folder);
+  const co = app.coauthor!;
+  const dry = Boolean(p.flags['dry-run']);
+  if (!config.digests?.length) { out.err('coauthor.json names no digests'); return 1; }
+  const jobs = p.flags.due
+    ? (dry ? dueDigests(config.digests, co.digestState(), Date.now()) : co.claimDue()).map(d => ({ blyg: d.cfg.blyg, input: { kind: 'digest' as const, name: d.cfg.name, period: d.period, ...(dry ? { dryRun: true } : {}) } }))
+    : [co.digestInput(p.args[1], dry)];
+  if (!jobs.length) { if (!p.flags.json) out.log('No digest is due.'); else out.log(JSON.stringify({ ok: true, ran: [] })); return 0; }
+  let code = 0;
+  const ran: unknown[] = [];
+  for (const { blyg, input } of jobs) {
+    if (app.grants.get(blyg)!.status().status !== 'granted') { out.err(`no grant on ${blyg} from this machine yet: run \`coauthor grant\` first`); code = 1; continue; }
+    try {
+      const t = await co.runNow(blyg, input, p.flags.due ? 'schedule' : 'cli', p.flags.json ? () => {} : s => out.err(`  ${s}`));
+      ran.push({ ticket: t.id, name: input.name, ...t.result, cost: t.cost });
+      if (!p.flags.json) for (const line of t.result!.itemId ? report(t) : [t.result!.summary]) out.log(line);
+    } catch (e) {
+      code = 1;
+      const message = e instanceof Error ? e.message : String(e);
+      ran.push({ name: input.name, error: message });
+      if (!p.flags.json) out.err(`digest ${input.name} failed: ${message}`);
+    }
+  }
+  if (p.flags.json) out.log(JSON.stringify({ ok: code === 0, ran }));
+  return code;
+}
+
+/** Prints the scheduling entry for this machine. The schedule itself (day, time, zone)
+ *  lives in coauthor.json; the job only has to run often enough, hourly here. */
+function schedule(p: Parsed, out: Out): number {
+  const folder = folderOf(p);
+  const config = loadConfig(folder);
+  const bin = resolve(process.argv[1] ?? 'coauthor').replace(/src\/cli\.ts$/, 'bin/coauthor');
+  const log = `${stateDir('local')}/digest.log`;
+  for (const d of config.digests ?? []) out.log(`# ${d.name}: every ${d.schedule.every}${d.schedule.day !== undefined ? ` (${d.schedule.day})` : ''} at ${d.schedule.time ?? '08:00'} ${d.schedule.timezone ?? 'UTC'}, on ${d.blyg}`);
+  if (!p.flags.launchd) {
+    out.log(`# crontab -e, then add:`);
+    out.log(`7 * * * * BLYG_FOLDER='${folder}' '${bin}' run digest --due >> '${log}' 2>&1`);
+    return 0;
+  }
+  out.log(`<!-- ~/Library/LaunchAgents/org.blygger.coauthor.digest.plist; load with launchctl bootstrap gui/$(id -u) <path> -->
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.blygger.coauthor.digest</string>
+  <key>ProgramArguments</key><array><string>${bin}</string><string>run</string><string>digest</string><string>--due</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>BLYG_FOLDER</key><string>${folder}</string>
+    <key>PATH</key><string>${dirname(process.execPath)}:/usr/bin:/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key><dict><key>Minute</key><integer>7</integer></dict>
+  <key>StandardOutPath</key><string>${log}</string>
+  <key>StandardErrorPath</key><string>${log}</string>
+</dict></plist>`);
+  return 0;
 }
 
 async function status(p: Parsed, out: Out, app?: App): Promise<number> {
@@ -238,6 +307,7 @@ export async function main(argv: string[], out: Out = stdio): Promise<number> {
       case 'status': return await status(p, out);
       case 'inbox': return inbox(p, out);
       case 'grant': return await grant(p, out);
+      case 'schedule': return schedule(p, out);
       default: throw new UsageError(`unknown command ${p.command}`);
     }
   } catch (e) {

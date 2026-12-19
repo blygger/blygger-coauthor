@@ -11,6 +11,8 @@ import { CostBreaker, makeProvider, metered, type Provider } from './model.ts';
 import { JsonStore } from './store.ts';
 import { TicketQueue, Worker, type Ticket, type TicketInput } from './tickets.ts';
 import { checkStudio } from './studio.ts';
+import { digestItemIds, dueDigests, periodKey, runDigest, type DigestConfig, type DigestState } from './digest.ts';
+import { latestPeriod } from './schedule.ts';
 
 export type ChatMessage = { at: string; role: 'owner' | 'coauthor'; text: string; ticketId?: string };
 
@@ -31,6 +33,7 @@ const HELP = [
   '• /write <what the post is about> — a new draft. Put notes on the following lines. Add --thread or --fragment to choose the kind.',
   '• /copyedit <item id or URL> — corrections applied, rephrasings left as suggestions. Add auto to make the rephrasings too, disclosed as generated.',
   '• /inbox — what is waiting in the blyg folder\'s inbox. /inbox <entry> <instructions> — polish that draft into a studio draft, images uploaded.',
+  '• /digest [name] [dry] — draft the latest period\'s digest now (scheduled digests also run on their own). dry lists what it would cover, with no model call.',
   '• /tickets — the queue. /cancel <ticket id> — cancel a queued ticket.',
   '• /context — what coauthor knows about this blyg. /use <blyg> — switch blyg.',
   'Or just say what you want. coauthor turns requests into tickets and answers questions. It never publishes.',
@@ -60,6 +63,8 @@ export class Coauthor {
   private facts = new FactsCache();
   private chat: JsonStore<ChatMessage[]>;
   private breaker: CostBreaker;
+  private digests: JsonStore<DigestState>;
+  private ticker?: NodeJS.Timeout;
   current: string;
 
   readonly opts: CoauthorOptions;
@@ -68,6 +73,7 @@ export class Coauthor {
     this.queue = new TicketQueue(new JsonStore(opts.dataDir, 'tickets.json'), opts.now);
     this.chat = new JsonStore(opts.dataDir, 'chat.json');
     this.breaker = new CostBreaker(new JsonStore(opts.dataDir, 'costs.json'), opts.config.budget?.dailyUsd ?? 5, opts.now);
+    this.digests = new JsonStore(opts.dataDir, 'digests.json');
     this.current = opts.config.blygs[0].name;
     this.worker = new Worker(this.queue, (t, log) => this.runTicket(t, log));
   }
@@ -111,11 +117,16 @@ export class Coauthor {
     const before = this.breaker.spentToday();
     const ctx = await this.context(blyg, input.kind, log);
     log(`context: ${ctx.facts.title}, studio ${ctx.facts.studio ?? 'unknown'}, ${ctx.voice.length ? `voice from ${ctx.voice.map(v => v.path).join(', ')}` : 'default voice (no voice file yet)'}, model ${ctx.provider.model}`);
-    const result = input.kind === 'copyedit'
-      ? await runCopyedit(ctx, { itemId: input.itemId, mode: input.mode })
-      : input.kind === 'inbox'
-        ? await runInbox({ ...ctx, folder: this.opts.folder, pull: this.opts.mode === 'host' }, { name: input.name, instructions: input.instructions })
-        : await runWrite(ctx, { prompt: input.prompt, notes: input.notes, kind: input.postKind });
+    let result: import('./jobs.ts').JobResult;
+    if (input.kind === 'copyedit') result = await runCopyedit(ctx, { itemId: input.itemId, mode: input.mode });
+    else if (input.kind === 'inbox') result = await runInbox({ ...ctx, folder: this.opts.folder, pull: this.opts.mode === 'host' }, { name: input.name, instructions: input.instructions });
+    else if (input.kind === 'digest') {
+      const cfg = this.digestConfig(input.name);
+      const sources = (cfg.sources ?? [cfg.blyg]).map(name => ({ name, client: this.client(name) }));
+      const run = await runDigest(ctx, { cfg, sources, period: input.period, exclude: digestItemIds(this.digestState()), dryRun: input.dryRun });
+      if (run.result.itemId) this.recordDigest(cfg.name, input.period, run.result.itemId);
+      result = run.result;
+    } else result = await runWrite(ctx, { prompt: input.prompt, notes: input.notes, kind: input.postKind });
     return { result, cost: this.breaker.spentToday() - before };
   }
 
@@ -141,8 +152,60 @@ export class Coauthor {
     return out;
   }
 
+  // ── digests ─────────────────────────────────────────────────────────────────────
+  digestConfig(name?: string): DigestConfig {
+    const all = this.opts.config.digests ?? [];
+    if (!all.length) throw new Error('coauthor.json names no digests');
+    const cfg = name ? all.find(d => d.name === name) : all.length === 1 ? all[0] : undefined;
+    if (!cfg) throw new Error(name ? `no digest named ${name} (${all.map(d => d.name).join(', ')})` : `name a digest: ${all.map(d => d.name).join(', ')}`);
+    return cfg;
+  }
+  digestState(): DigestState {
+    return this.digests.read() ?? {};
+  }
+  /** The ticket input for a digest's latest period as of `now`. */
+  digestInput(name?: string, dryRun = false, now = (this.opts.now ?? Date.now)()): { blyg: string; input: Extract<TicketInput, { kind: 'digest' }> } {
+    const cfg = this.digestConfig(name);
+    return { blyg: cfg.blyg, input: { kind: 'digest', name: cfg.name, period: latestPeriod(cfg.schedule, now), ...(dryRun ? { dryRun: true } : {}) } };
+  }
+  private markDigest(name: string, key: string) {
+    const all = this.digestState();
+    all[name] = { ...all[name], lastPeriod: key };
+    this.digests.write(all);
+  }
+  private recordDigest(name: string, period: { end: number }, itemId: string) {
+    const all = this.digestState();
+    const prev = all[name] ?? {};
+    all[name] = { lastPeriod: periodKey(period), runs: [...(prev.runs ?? []), { period: periodKey(period), itemId, at: new Date((this.opts.now ?? Date.now)()).toISOString() }].slice(-100) };
+    this.digests.write(all);
+  }
+  /** Digests due now: marked as attempted, so a failed run is not retried by the clock
+   *  (the owner reruns it with /digest or `coauthor run digest`). */
+  claimDue(now = (this.opts.now ?? Date.now)()) {
+    const due = dueDigests(this.opts.config.digests ?? [], this.digestState(), now);
+    for (const d of due) this.markDigest(d.cfg.name, d.key);
+    return due;
+  }
+  /** Host mode: queue each due digest as a ticket. */
+  scheduleTick(now = (this.opts.now ?? Date.now)()): Ticket[] {
+    const queued = this.claimDue(now).map(d => this.queue.add(d.cfg.blyg, { kind: 'digest', name: d.cfg.name, period: d.period }, 'schedule'));
+    for (const t of queued) this.say(`Scheduled: queued ${t.id}, ${t.title}.`, t.id);
+    if (queued.length) void this.worker.tick();
+    return queued;
+  }
+  startScheduler(everyMs = 5 * 60_000) {
+    if (!this.opts.config.digests?.length) return;
+    this.scheduleTick();
+    this.ticker = setInterval(() => { try { this.scheduleTick(); } catch (e) { console.error('digest schedule', e); } }, everyMs);
+    this.ticker.unref();
+  }
+  stopScheduler() {
+    if (this.ticker) clearInterval(this.ticker);
+  }
+
   private report(t: Ticket, r: import('./jobs.ts').JobResult): string {
     const lines = [`${t.id} done. ${r.summary}`.trim()];
+    if (!r.itemId) { lines.push(t.input.kind === 'digest' && t.input.dryRun ? '' : 'No draft written.'); return lines.filter(Boolean).join('\n'); }
     if (t.input.kind !== 'copyedit') lines.push(`Draft: ${r.url}`);
     else lines.push(r.changed ? `Edited: ${r.url}` : 'No changes were needed.');
     if (r.questions?.length) lines.push(`Questions left in the draft: ${r.questions.length}.`);
@@ -240,6 +303,15 @@ export class Coauthor {
         }
         const instructions = [instr.join(' '), ...lines].join('\n').trim() || 'Copyedit and polish it into a post.';
         this.enqueue({ kind: 'inbox', name, instructions }, caller);
+        return;
+      }
+      case '/digest': {
+        const dry = words.includes('dry');
+        const name = words.find(w => w !== 'dry');
+        const { blyg, input } = this.digestInput(name, dry);
+        const t = this.queue.add(blyg, input, caller);
+        void this.worker.tick();
+        this.say(`Queued ${t.id}: ${t.title} on ${blyg}.`, t.id);
         return;
       }
       case '/write': {

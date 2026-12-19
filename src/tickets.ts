@@ -6,12 +6,13 @@ import { randomBytes } from 'node:crypto';
 import type { JsonStore } from './store.ts';
 import type { JobResult } from './jobs.ts';
 
-export type TicketKind = 'copyedit' | 'write' | 'inbox';
+export type TicketKind = 'copyedit' | 'write' | 'inbox' | 'digest';
 export type TicketStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type TicketInput =
   | { kind: 'copyedit'; itemId: string; mode: 'suggest' | 'auto' }
   | { kind: 'write'; prompt: string; notes?: string; postKind?: 'fragment' | 'thread' }
-  | { kind: 'inbox'; name: string; instructions: string };
+  | { kind: 'inbox'; name: string; instructions: string }
+  | { kind: 'digest'; name: string; period: { start: number; end: number }; dryRun?: boolean };
 
 export type Ticket = {
   id: string;
@@ -33,6 +34,7 @@ export const newId = () => `t-${randomBytes(4).toString('hex')}`;
 export function titleFor(input: TicketInput): string {
   if (input.kind === 'copyedit') return `Copyedit ${input.itemId} (${input.mode})`;
   if (input.kind === 'inbox') return `Inbox ${input.name}`;
+  if (input.kind === 'digest') return `Digest ${input.name} to ${new Date(input.period.end).toISOString().slice(0, 16).replace('T', ' ')} UTC${input.dryRun ? ' (dry run)' : ''}`;
   const p = input.prompt.replace(/\s+/g, ' ').trim();
   return `Write: ${p.length > 60 ? p.slice(0, 57) + '…' : p}`;
 }

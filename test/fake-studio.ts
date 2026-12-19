@@ -8,7 +8,14 @@ export const ORIGIN = 'https://blyg.example.test/blyg/';
 export const API = 'https://blyg.example.test/blyg/api';
 const ISSUER = 'https://blyg.example.test/blyg/studio/auth';
 
-export type FakeItem = { id: string; revision: number; kind: 'fragment' | 'thread'; status: 'draft' | 'public' | 'private' | 'withdrawn'; version: number; contentMd: string; dirty: boolean; updated: string };
+export type FakeVersion = { version: number; kind?: 'fragment' | 'thread' | 'withdrawn'; contentMd?: string; contentHtml: string; publishedAt: string; note?: string | null; changeClass?: { category: 'refresh' | 'typo' | 'minor' | 'major' | null } | null };
+export type FakeItem = { id: string; revision: number; kind: 'fragment' | 'thread'; status: 'draft' | 'public' | 'private' | 'withdrawn'; version: number; contentMd: string; dirty: boolean; updated: string; versions?: FakeVersion[] };
+
+/** The text a quote is checked against: tags stripped, entities decoded, whitespace
+ *  collapsed. An independent restatement of the studio's selection text, for tests. */
+export function fakeSelectionText(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+}
 
 type Code = { clientId: string; challenge: string; redirectUri: string; scope: string[]; resource: string };
 
@@ -17,7 +24,10 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
   const codes = new Map<string, Code>();
   const refresh = new Map<string, { clientId: string; scope: string[] }>();
   const access = new Map<string, string[]>();
-  const counts = { register: 0, refresh: 0, token: 0 };
+  const counts = { register: 0, refresh: 0, token: 0, listPages: 0, versionReads: 0 };
+  const previews: string[] = [];
+  /** Item ids whose quotes preview refuses, whatever the passage. */
+  const refuse = new Set<string>();
   const registrations: Array<Record<string, unknown>> = [];
   let grantExpires = 0;
   const items = new Map<string, FakeItem>();
@@ -99,7 +109,38 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
       }
       if (rest === '/items' && req.method === 'GET') {
         const status = url.searchParams.get('status');
-        return Response.json({ items: [...items.values()].filter(i => !status || i.status === status), page: { limit: 100, nextCursor: null } });
+        const limit = Number(url.searchParams.get('limit') ?? 100);
+        const offset = Number(url.searchParams.get('cursor') ?? 0);
+        const all = [...items.values()].filter(i => !status || i.status === status).sort((a, b) => b.updated.localeCompare(a.updated) || b.id.localeCompare(a.id));
+        counts.listPages++;
+        return Response.json({ items: all.slice(offset, offset + limit).map(({ versions: _, ...i }) => i), page: { limit, nextCursor: offset + limit < all.length ? String(offset + limit) : null } });
+      }
+      const vm = /^\/items\/([0-9a-z]{26})\/versions$/.exec(rest);
+      if (vm && req.method === 'GET') {
+        const item = items.get(vm[1]);
+        if (!item) return Response.json({ error: 'not found' }, { status: 404 });
+        counts.versionReads++;
+        const vs = (item.versions ?? []).map(v => ({ kind: v.kind ?? item.kind, itemId: item.id, version: v.version, contentMd: v.contentMd ?? item.contentMd, contentHtml: v.contentHtml, contentHash: 'h', publishedAt: v.publishedAt, note: v.note ?? null, transclusions: [], pinned: false, pinnedAt: null, stubOf: null, stubCite: null, noteGenerated: false, generated: [], changeClass: v.changeClass ?? null }));
+        return Response.json({ items: vs.sort((a, b) => b.version - a.version), page: { limit: 100, nextCursor: null } });
+      }
+      if (rest === '/preview' && req.method === 'POST') {
+        if (!scope.includes('owner:draft')) return Response.json({ error: 'forbidden' }, { status: 403 });
+        const body = (await req.json()) as { contentMd: string };
+        previews.push(body.contentMd);
+        const errors: Array<{ id: string; directive: string; reason: string }> = [];
+        const lines = body.contentMd.split('\n');
+        lines.forEach((line, i) => {
+          const d = /^!\[\[([0-9a-z]{26})\]\]$/.exec(line.trim());
+          if (!d) return;
+          const target = items.get(d[1]);
+          if (!target || target.status !== 'public') return void errors.push({ id: d[1], directive: line, reason: 'unknown item' });
+          const next = lines[i + 1] ?? '';
+          if (!next.startsWith('> ')) return;
+          const passage = next.slice(2).replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\s+/g, ' ').trim();
+          const latest = [...(target.versions ?? [])].sort((a, b) => b.version - a.version)[0];
+          if (!latest || !fakeSelectionText(latest.contentHtml).includes(passage) || refuse.has(d[1])) errors.push({ id: d[1], directive: line, reason: 'the passage is not in the item' });
+        });
+        return Response.json({ html: '', scopes: [], errors });
       }
       if (rest === '/items' && req.method === 'POST') {
         if (!scope.includes('owner:draft')) return Response.json({ error: 'forbidden' }, { status: 403 });
@@ -173,5 +214,5 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
     return full;
   }
 
-  return { fetch: fetchFn, consent, counts, registrations, items, writes, uploads, seed };
+  return { fetch: fetchFn, consent, counts, registrations, items, writes, uploads, seed, previews, refuse };
 }

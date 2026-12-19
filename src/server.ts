@@ -323,6 +323,9 @@ export function serve(mode: 'host' | 'local', folder = process.env.BLYG_FOLDER ?
   const app = createApp({ config, configError, dataDir, mode, folder, auth, publicBase: mode === 'local' ? `http://127.0.0.1:${LOCAL_PORT}` : undefined });
   monitorGrants(app);
   app.coauthor?.worker.start();
+  // Scheduled digests run in the always-on service only; local mode is driven by the
+  // owner's own cron or launchd job (`coauthor run digest --due`).
+  if (mode === 'host') app.coauthor?.startScheduler();
   const server = createServer(handler(app)).listen(port, host, () => {
     console.log(`coauthor ${pkg.version} (${mode}) listening on ${host}:${port}`);
     if (mode === 'local') console.log(`open: http://127.0.0.1:${port}/app#t=${auth.startToken}`);
