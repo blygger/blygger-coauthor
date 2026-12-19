@@ -134,7 +134,7 @@ export function report(t: Ticket): string[] {
   else lines.push(r.changed ? `Edited: ${r.url}` : 'No changes were needed.');
   if (r.questions?.length) lines.push('Questions left in the draft as comments:', ...r.questions.map(q => `  • ${q}`));
   if (r.suggestions?.length) lines.push(`Suggestions: ${r.suggestions.length}.`);
-  lines.push('Nothing was published.');
+  lines.push(r.published ? `Published v${r.published.version}: ${r.published.url}` : 'Nothing was published.');
   return lines;
 }
 

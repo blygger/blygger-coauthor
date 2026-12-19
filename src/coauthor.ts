@@ -36,7 +36,7 @@ const HELP = [
   '• /digest [name] [dry] — draft the latest period\'s digest now (scheduled digests also run on their own). dry lists what it would cover, with no model call.',
   '• /tickets — the queue. /cancel <ticket id> — cancel a queued ticket.',
   '• /context — what coauthor knows about this blyg. /use <blyg> — switch blyg.',
-  'Or just say what you want. coauthor turns requests into tickets and answers questions. It never publishes.',
+  'Or just say what you want. coauthor turns requests into tickets and answers questions. It never publishes, except a digest configured with publish: true.',
 ].join('\n');
 
 const nullable = (s: Record<string, unknown>) => ({ anyOf: [s, { type: 'null' }] });
@@ -210,7 +210,7 @@ export class Coauthor {
     else lines.push(r.changed ? `Edited: ${r.url}` : 'No changes were needed.');
     if (r.questions?.length) lines.push(`Questions left in the draft: ${r.questions.length}.`);
     if (r.suggestions?.length) lines.push(`Suggestions: ${r.suggestions.length}.`);
-    lines.push('Nothing was published.');
+    lines.push(r.published ? `Published v${r.published.version}: ${r.published.url}` : 'Nothing was published.');
     return lines.join('\n');
   }
 

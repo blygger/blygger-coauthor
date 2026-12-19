@@ -17,12 +17,15 @@ import type { JsonStore } from './store.ts';
 
 export const REQUESTED_SCOPES = ['offline_access', 'owner:read', 'owner:draft'] as const;
 export const REQUIRED_SCOPES = ['owner:read', 'owner:draft'] as const;
+/** Scopes a blyg's configuration may add: `owner:publish` for a digest that publishes
+ *  itself (Venkat, 2026-12-19). Nothing else ever publishes. */
+export const OPTIONAL_SCOPES = ['owner:publish'] as const;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;
 export const WARN_DAYS = 5;
 
 export type GrantState = {
-  client?: { clientId: string; clientSecret: string; redirectUri: string; registeredAt: string };
+  client?: { clientId: string; clientSecret: string; redirectUri: string; registeredAt: string; scope?: string };
   pending?: Record<string, { verifier: string; createdAt: number }>;
   tokens?: {
     accessToken: string;
@@ -71,9 +74,12 @@ export class Grant {
   private readonly now: () => number;
   private metadataCache?: Metadata;
   private refreshing?: Promise<string>;
+  /** What this grant asks for: the base scopes plus any the configuration adds. */
+  readonly scopes: string[];
 
-  constructor(opts: { blyg: BlygConfig; redirectUri: string; store: JsonStore<GrantState>; fetch?: typeof fetch; now?: () => number }) {
+  constructor(opts: { blyg: BlygConfig; redirectUri: string; store: JsonStore<GrantState>; fetch?: typeof fetch; now?: () => number; extraScopes?: string[] }) {
     this.blyg = opts.blyg;
+    this.scopes = [...REQUESTED_SCOPES, ...(opts.extraScopes ?? []).filter(s => (OPTIONAL_SCOPES as readonly string[]).includes(s))];
     this.redirectUri = opts.redirectUri;
     this.store = opts.store;
     this.fetchFn = opts.fetch ?? fetch;
@@ -99,7 +105,9 @@ export class Grant {
 
   async ensureClient(): Promise<NonNullable<GrantState['client']>> {
     const state = this.state();
-    if (state.client && state.client.redirectUri === this.redirectUri) return state.client;
+    // Registered for this callback and every scope we now ask for; else register again.
+    const registered = (state.client?.scope ?? REQUESTED_SCOPES.join(' ')).split(' ');
+    if (state.client && state.client.redirectUri === this.redirectUri && this.scopes.every(s => registered.includes(s))) return state.client;
     const meta = await this.metadata();
     const res = await this.fetchFn(meta.registration_endpoint, {
       method: 'POST',
@@ -112,13 +120,13 @@ export class Grant {
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
         token_endpoint_auth_method: 'client_secret_basic',
-        scope: REQUESTED_SCOPES.join(' '),
+        scope: this.scopes.join(' '),
       }),
     });
     if (!res.ok) throw new GrantError(`client registration failed: ${res.status} ${await res.text()}`);
     const body = (await res.json()) as { client_id?: string; client_secret?: string };
     if (!body.client_id || !body.client_secret) throw new GrantError('registration returned no client secret');
-    const client = { clientId: body.client_id, clientSecret: body.client_secret, redirectUri: this.redirectUri, registeredAt: new Date(this.now()).toISOString() };
+    const client = { clientId: body.client_id, clientSecret: body.client_secret, redirectUri: this.redirectUri, registeredAt: new Date(this.now()).toISOString(), scope: this.scopes.join(' ') };
     this.store.write({ ...state, client, pending: {}, tokens: undefined, status: 'none' });
     return client;
   }
@@ -140,13 +148,18 @@ export class Grant {
       response_type: 'code',
       client_id: client.clientId,
       redirect_uri: client.redirectUri,
-      scope: REQUESTED_SCOPES.join(' '),
+      scope: this.scopes.join(' '),
       state: stateParam,
       code_challenge: challenge,
       code_challenge_method: 'S256',
       resource: this.blyg.api,
     }).toString();
     return url.href;
+  }
+
+  /** True when the live grant includes `scope`. */
+  holds(scope: string): boolean {
+    return this.state().tokens?.scope?.includes(scope) ?? false;
   }
 
   hasPending(stateParam: string): boolean {

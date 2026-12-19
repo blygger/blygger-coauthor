@@ -29,6 +29,8 @@ export type JobResult = {
   corrections?: string[];
   suggestions?: string[];
   questions?: string[];
+  /** Set when the job published its draft (a digest with `publish: true`). */
+  published?: { version: number; url: string };
 };
 
 export class JobError extends Error {}

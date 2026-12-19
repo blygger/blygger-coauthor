@@ -72,7 +72,9 @@ export function createApp(opts: {
   if (opts.config) {
     const redirectUri = new URL('/oauth/callback', opts.publicBase ?? opts.config.agent.host).href;
     for (const blyg of opts.config.blygs) {
-      grants.set(blyg.name, new Grant({ blyg, redirectUri, store: new JsonStore<GrantState>(opts.dataDir, `oauth/${blyg.name}.json`), fetch: f, now: opts.now }));
+      // A digest that publishes itself is the one thing that asks for owner:publish.
+      const extraScopes = (opts.config.digests ?? []).some(d => d.blyg === blyg.name && d.publish) ? ['owner:publish'] : [];
+      grants.set(blyg.name, new Grant({ blyg, redirectUri, store: new JsonStore<GrantState>(opts.dataDir, `oauth/${blyg.name}.json`), fetch: f, now: opts.now, extraScopes }));
     }
     if (opts.auth) {
       coauthor = new Coauthor({ config: opts.config, grants, folder: opts.folder ?? '', dataDir: opts.dataDir, mode, fetch: f, providerFor: opts.providerFor, now: opts.now });

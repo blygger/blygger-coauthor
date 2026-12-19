@@ -11,7 +11,10 @@ import { FakeProvider } from '../src/model.ts';
 import { Coauthor } from '../src/coauthor.ts';
 import { loadConfig } from '../src/config.ts';
 import { localApp, main, parseArgs, runCommand } from '../src/cli.ts';
-import { CONFIG, folderWith, granted } from './helpers.ts';
+import { BLYG, CONFIG, folderWith, granted } from './helpers.ts';
+import { Grant, type GrantState } from '../src/oauth.ts';
+import { JsonStore } from '../src/store.ts';
+import { BlygClient } from '../src/blyg.ts';
 import { fakeSelectionText, type FakeVersion } from './fake-studio.ts';
 
 const LA = 'America/Los_Angeles';
@@ -117,7 +120,7 @@ async function blyg() {
       { version: 2, contentHtml: '<p>Typo fixed!</p>', publishedAt: '2026-12-17T10:00:00Z', note: 'minor: typo' },
     ]),
     editedOnly: seed('Edited, not republished.', '2026-12-18T10:00:00Z', [{ version: 1, contentHtml: '<p>Edited, not republished.</p>', publishedAt: '2026-12-01T00:00:00Z' }]),
-    lastDigest: seed('# Update 12 Dec 26: x', '2026-12-13T19:00:00Z', [{ version: 1, contentMd: '# Update 12 Dec 26: [TK]impyrt claude-sonnet-5-5=Small tools[/TK]\n\n![[x]]', contentHtml: '<h1>Update 12 Dec 26: Small tools</h1>', publishedAt: '2026-12-13T19:00:00Z' }]),
+    lastDigest: seed('# Digest 12 Dec 26: x', '2026-12-13T19:00:00Z', [{ version: 1, contentMd: '# Digest 12 Dec 26: [TK]impyrt claude-sonnet-5-5=Small tools[/TK]\n\n![[x]]', contentHtml: '<h1>Digest 12 Dec 26: Small tools</h1>', publishedAt: '2026-12-13T19:00:00Z' }]),
     old: seed('Older.', '2026-12-01T00:00:00Z', [{ version: 1, contentHtml: '<p>Older.</p>', publishedAt: '2026-12-01T00:00:00Z' }]),
     draft: seed('A draft.', '2026-12-17T00:00:00Z', [], { status: 'draft' }),
   };
@@ -153,7 +156,7 @@ test('digest: new then updated, each dated, summarised and quoted; only the word
   for (const id of [s.minor.id, s.editedOnly.id, s.lastDigest.id, s.old.id, s.draft.id]) assert.ok(!out.markdown!.includes(id), `${id} is not in the digest`);
   const md = out.markdown!;
   const M = 'claude-sonnet-5-5';
-  assert.equal(md.split('\n')[0], `# Update 19 Dec 26: [TK]impyrt ${M}=small tools and big rewrites[/TK]`);
+  assert.equal(md.split('\n')[0], `# Digest 19 Dec 26: [TK]impyrt ${M}=small tools and big rewrites[/TK]`);
   assert.match(md, new RegExp(`^- \\[TK\\]impyrt ${M}=finishing over polishing\\[/TK\\]$`, 'm'));
   assert.ok(md.indexOf('## New') < md.indexOf('## Updates'));
   assert.ok(md.includes(`[TK]impyrt ${M}=Why small tools win[/TK] (Monday Dec 14):\n\n![[${s.short.id}]]\n`), 'a short item is quoted whole');
@@ -255,4 +258,73 @@ test('the command: run digest --due --dry-run lists without claiming; schedule p
   const cron: string[] = [];
   assert.equal(await main(['schedule', '--folder', folder], { log: s => cron.push(s), err: () => {} }), 0);
   assert.match(cron.join('\n'), /^7 \* \* \* \* BLYG_FOLDER='.+' '.+' run digest --due >> /m);
+});
+
+/** A blyg whose grant asked for owner:publish, as a `publish: true` digest's does. */
+async function publishingBlyg(untick: string[] = []) {
+  const b = await blyg();
+  const grant = new Grant({ blyg: BLYG, redirectUri: 'https://agent.example.test/oauth/callback', store: new JsonStore<GrantState>(mkdtempSync(join(tmpdir(), 'coauthor-pub-')), 'oauth/test.json'), fetch: b.studio.fetch, extraScopes: ['owner:publish', 'owner:manage'] });
+  assert.deepEqual(grant.scopes, ['offline_access', 'owner:read', 'owner:draft', 'owner:publish'], 'only owner:publish may be added');
+  await grant.complete(b.studio.consent(await grant.authorizationUrl(), { untick }));
+  return { ...b, grant, client: new BlygClient(BLYG, () => grant.accessToken(), b.studio.fetch) };
+}
+async function runWith(b: Awaited<ReturnType<typeof publishingBlyg>>, cfg: Partial<DigestConfig>) {
+  const ctx = { client: b.client, facts: await gatherFacts(b.client), voice: [], house: '', provider: new FakeProvider('claude-sonnet-5-5', [ANSWER]), log: () => {} };
+  return runDigest(ctx, { cfg: { ...WEEKLY, ...cfg }, sources: [{ name: 'test', client: b.client }], period: latestPeriod(WEEKLY.schedule, NOW), exclude: new Set() });
+}
+
+test('publish: true publishes once the preview is clean; the default leaves a draft', async () => {
+  const b = await publishingBlyg();
+  const out = await runWith(b, { publish: true });
+  assert.deepEqual(b.studio.publishes, [out.result.itemId]);
+  assert.equal(out.result.published?.version, 1);
+  assert.equal(out.result.published?.url, `${BLYG.origin}t/${out.result.itemId}/`);
+  assert.equal(b.studio.items.get(out.result.itemId)!.status, 'public');
+  const off = await publishingBlyg();
+  const kept = await runWith(off, {});
+  assert.equal(off.studio.publishes.length, 0);
+  assert.equal(kept.result.published, undefined);
+});
+
+test('publish: a refused quote still publishes once the fallback passes; a grant without owner:publish leaves the draft', async () => {
+  const b = await publishingBlyg();
+  b.studio.refuse.add([...b.studio.items.values()].find(i => i.contentMd === '# On rewrites')!.id);
+  const out = await runWith(b, { publish: true });
+  assert.equal(b.studio.previews.length, 2, 'refused, fell back to a link, accepted');
+  assert.equal(b.studio.publishes.length, 1);
+  const narrow = await publishingBlyg(['owner:publish']);
+  const held = await runWith(narrow, { publish: true });
+  assert.equal(narrow.studio.publishes.length, 0);
+  assert.equal(narrow.studio.items.get(held.result.itemId)!.status, 'draft');
+  assert.match(held.result.summary, /Not published: .*403.*the draft waits for you/);
+});
+
+test('publish: a preview that never accepts the text is not published', async () => {
+  const b = await publishingBlyg();
+  // An item the preview refuses outright, even as a whole quote: the fallback is a link,
+  // which the fake accepts, so make every directive line fail by removing the target.
+  const fetchFail: typeof fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith('/preview')) return Response.json({ html: '', scopes: [], errors: [{ id: 'zzzzzzzzzzzzzzzzzzzzzzzzzz', reason: 'unknown item' }] });
+    return b.studio.fetch(input, init);
+  };
+  const client = new BlygClient(BLYG, () => b.grant.accessToken(), fetchFail);
+  const ctx = { client, facts: await gatherFacts(client), voice: [], house: '', provider: new FakeProvider('claude-sonnet-5-5', [ANSWER]), log: () => {} };
+  const out = await runDigest(ctx, { cfg: { ...WEEKLY, publish: true }, sources: [{ name: 'test', client }], period: latestPeriod(WEEKLY.schedule, NOW), exclude: new Set() });
+  assert.equal(b.studio.publishes.length, 0);
+  assert.match(out.result.summary, /preview did not accept/);
+});
+
+test('a client registered before publish was configured registers again for it', async () => {
+  const b = await blyg();
+  const store = new JsonStore<GrantState>(mkdtempSync(join(tmpdir(), 'coauthor-rereg-')), 'oauth/test.json');
+  const make = (extraScopes: string[]) => new Grant({ blyg: BLYG, redirectUri: 'https://agent.example.test/oauth/callback', store, fetch: b.studio.fetch, extraScopes });
+  const before = b.studio.registrations.length;
+  await make([]).authorizationUrl();
+  await make([]).authorizationUrl();
+  assert.equal(b.studio.registrations.length, before + 1);
+  const url = new URL(await make(['owner:publish']).authorizationUrl());
+  assert.equal(b.studio.registrations.length, before + 2);
+  assert.match(String(b.studio.registrations.at(-1)!.scope), /owner:publish/);
+  assert.match(url.searchParams.get('scope')!, /owner:publish/);
 });

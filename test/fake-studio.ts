@@ -26,6 +26,7 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
   const access = new Map<string, string[]>();
   const counts = { register: 0, refresh: 0, token: 0, listPages: 0, versionReads: 0 };
   const previews: string[] = [];
+  const publishes: string[] = [];
   /** Item ids whose quotes preview refuses, whatever the passage. */
   const refuse = new Set<string>();
   const registrations: Array<Record<string, unknown>> = [];
@@ -123,6 +124,21 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
         const vs = (item.versions ?? []).map(v => ({ kind: v.kind ?? item.kind, itemId: item.id, version: v.version, contentMd: v.contentMd ?? item.contentMd, contentHtml: v.contentHtml, contentHash: 'h', publishedAt: v.publishedAt, note: v.note ?? null, transclusions: [], pinned: false, pinnedAt: null, stubOf: null, stubCite: null, noteGenerated: false, generated: [], changeClass: v.changeClass ?? null }));
         return Response.json({ items: vs.sort((a, b) => b.version - a.version), page: { limit: 100, nextCursor: null } });
       }
+      const pm = /^\/items\/([0-9a-z]{26})\/publish$/.exec(rest);
+      if (pm && req.method === 'POST') {
+        if (!scope.includes('owner:publish')) return Response.json({ error: 'forbidden', code: 'insufficient-scope' }, { status: 403 });
+        const item = items.get(pm[1]);
+        if (!item) return Response.json({ error: 'not found' }, { status: 404 });
+        const body = (await req.json()) as { expectedRevision?: number };
+        if (body.expectedRevision !== item.revision) return Response.json({ error: 'revision conflict', code: 'revision-conflict' }, { status: 409 });
+        item.version += 1;
+        item.revision += 1;
+        item.status = 'public';
+        item.dirty = false;
+        item.versions = [...(item.versions ?? []), { version: item.version, contentMd: item.contentMd, contentHtml: `<p>${item.contentMd}</p>`, publishedAt: new Date(opts.now()).toISOString() }];
+        publishes.push(item.id);
+        return Response.json({ ok: true, revision: item.revision, version: item.version });
+      }
       if (rest === '/preview' && req.method === 'POST') {
         if (!scope.includes('owner:draft')) return Response.json({ error: 'forbidden' }, { status: 403 });
         const body = (await req.json()) as { contentMd: string };
@@ -214,5 +230,5 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
     return full;
   }
 
-  return { fetch: fetchFn, consent, counts, registrations, items, writes, uploads, seed, previews, refuse };
+  return { fetch: fetchFn, consent, counts, registrations, items, writes, uploads, seed, previews, refuse, publishes };
 }

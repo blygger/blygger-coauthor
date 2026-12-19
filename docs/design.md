@@ -669,3 +669,13 @@ in `coauthor.json`, the same in both deployments.
   latest period on demand, and a dry run lists without a model call or a claim.
 - **State.** `digests.json` in the state directory: each digest's last attempted period
   and its runs (period, draft id).
+
+**Digests publish themselves (same session, Venkat).** "We want publish to be automatic,
+not wait for my approval." A digest with `publish: true` publishes its thread once the
+studio's `POST /preview` of the final text, after any quote fallbacks, reports no errors.
+A preview that never accepts the text, or a grant without the scope, leaves the draft and
+says why. Only such a blyg's grant asks for `owner:publish` (`OPTIONAL_SCOPES` in
+`src/oauth.ts`). A client registered without the scope registers again when consent next
+starts, so turning publishing on means reconnecting the blyg once. Every other job still
+only drafts. This settles the `/publish` question in `fable-brief.md` for digests only.
+Venkat's title is now "Digest {dd} {Mon} {yy}: {highlight}" (the default too).

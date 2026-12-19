@@ -13,7 +13,8 @@
 //   4. Check (studio): `POST /preview` must accept every quote; a refused passage falls
 //      back to a whole quote (short items) or a plain link.
 //
-// The draft is the owner's to publish: coauthor's grant cannot publish.
+// The draft is the owner's to publish, unless the digest is configured `publish: true`:
+// then coauthor publishes it once the studio's preview of the final text is clean.
 import type { BlygClient, Item, Version } from './blyg.ts';
 import type { JobContext, JobResult } from './jobs.ts';
 import { JobError } from './jobs.ts';
@@ -40,9 +41,12 @@ export type DigestConfig = {
   showTime?: boolean;
   /** Items beyond this many are listed as links without a summary. Default 40. */
   maxItems?: number;
+  /** Publish the draft as soon as the studio's preview accepts it (needs the blyg's grant
+   *  to hold owner:publish). Default false: the owner publishes. */
+  publish?: boolean;
 };
 
-export const DEFAULT_TITLE = 'Update {dd} {Mon} {yy}: {highlight}';
+export const DEFAULT_TITLE = 'Digest {dd} {Mon} {yy}: {highlight}';
 
 export function checkDigest(d: DigestConfig, blygs: string[]): string | undefined {
   if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(d.name ?? '')) return `digest name "${d.name}" must be lowercase letters, digits and hyphens`;
@@ -301,7 +305,8 @@ export async function runDigest(
   // The studio is the judge of a quote: a refused passage falls back to a whole quote
   // for a short item, else to a plain link.
   let markdown = compose();
-  for (let round = 0; round < 2; round++) {
+  let accepted = false;
+  for (let round = 0; round < 3; round++) {
     let errors: Array<{ id?: string; reason?: string }>;
     try {
       errors = (await ctx.client.preview(markdown, 'thread')).errors;
@@ -309,7 +314,7 @@ export async function runDigest(
       ctx.log(`preview unavailable (${e instanceof Error ? e.message : String(e)}); quotes unchecked`);
       break;
     }
-    if (!errors.length) break;
+    if (!errors.length) { accepted = true; break; }
     let changed = false;
     for (const err of errors) {
       const ref = shown.findIndex(e => e.id === err.id) + 1;
@@ -327,9 +332,27 @@ export async function runDigest(
   const header = questions.map(q => `/* coauthor: ${q.replace(/\*\//g, '* /')} */`).join('\n');
   const contentMd = (header ? header + '\n\n' : '') + markdown;
   const item = await ctx.client.createDraft('thread', contentMd);
-  const summary = `Digest ${cfg.name}, ${span}: ${counts}.`;
-  ctx.log(`created draft ${item.id} (thread); not published`);
-  return { plan, markdown: contentMd, result: { itemId: item.id, url: ctx.client.studioUrl(item.id), revision: item.revision, summary, model, changed: true, questions } };
+  ctx.log(`created draft ${item.id} (thread)`);
+  const result: JobResult = { itemId: item.id, url: ctx.client.studioUrl(item.id), revision: item.revision, summary: `Digest ${cfg.name}, ${span}: ${counts}.`, model, changed: true, questions };
+
+  // Publish only what the studio has just accepted as written; anything less stays a
+  // draft for the owner, with the reason.
+  if (cfg.publish) {
+    const hold = (why: string) => { ctx.log(`not published: ${why}`); result.summary += ` Not published: ${why}; the draft waits for you.`; };
+    if (!accepted) hold('the studio\'s preview did not accept the text');
+    else {
+      try {
+        const p = await ctx.client.publish(item.id, item.revision);
+        result.revision = p.revision;
+        result.published = { version: p.version, url: ctx.client.publicUrl(item.id) };
+        ctx.log(`published v${p.version}${p.warning ? ` (studio warning: ${p.warning})` : ''}`);
+        if (p.warning) questions.push(`The studio warned at publish: ${p.warning}`);
+      } catch (e) {
+        hold(e instanceof Error ? e.message : String(e));
+      }
+    }
+  } else ctx.log('not published (the owner publishes)');
+  return { plan, markdown: contentMd, result };
 }
 
 // ── Schedule state ───────────────────────────────────────────────────────────────────

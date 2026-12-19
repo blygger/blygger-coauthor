@@ -1,7 +1,7 @@
 // The studio's owner API, as far as coauthor uses it (blygger-studio docs/api.md).
-// Every call is made with the blyg's own grant (owner:read owner:draft). There is no
-// publish, pin, withdraw or delete here, by design: the grant cannot do them and this
-// client does not try.
+// Every call is made with the blyg's own grant (owner:read owner:draft). One publish
+// call exists, for a digest configured to publish itself (its blyg's grant then also
+// holds owner:publish; Venkat, 2026-12-19). No pin, withdraw or delete, by design.
 import type { BlygConfig } from './config.ts';
 
 export type Item = {
@@ -150,6 +150,17 @@ export class BlygClient {
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) throw new BlygApiError(`POST /media answered ${res.status}: ${String(data.error ?? 'no detail')}`, res.status, typeof data.code === 'string' ? data.code : undefined);
     return { id: String(data.id), url: String(data.url), revision: typeof data.revision === 'number' ? data.revision : expectedRevision + 1 };
+  }
+
+  /** Publishes the working copy, conditional on its revision. Used only by a digest
+   *  configured with `publish: true`. */
+  publish(id: string, expectedRevision: number): Promise<{ revision: number; version: number; warning?: string }> {
+    return this.call('POST', `/items/${encodeURIComponent(id)}/publish`, { expectedRevision });
+  }
+
+  /** The public page of a published thread. */
+  publicUrl(id: string): string {
+    return new URL(`t/${id}/`, this.blyg.origin).href;
   }
 
   /** Where the owner opens an item in the studio. */
