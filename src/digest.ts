@@ -39,7 +39,8 @@ export type DigestConfig = {
   sections?: { new?: string; updated?: string };
   /** Add the time to each item's date. Default false. */
   showTime?: boolean;
-  /** Items beyond this many are listed as links without a summary. Default 40. */
+  /** Items beyond this many are listed as links without a summary. Default: no limit,
+   *  every item gets a summary and a quote (Venkat, 2026-12-19). */
   maxItems?: number;
   /** Publish the draft as soon as the studio's preview accepts it (needs the blyg's grant
    *  to hold owner:publish). Default false: the owner publishes. */
@@ -244,7 +245,7 @@ export async function runDigest(
   if (!entries.length) return none(`Nothing new or majorly updated ${span}; no draft written.`);
 
   const whole = cfg.quoteWholeUnder ?? 300;
-  const max = cfg.maxItems ?? 40;
+  const max = cfg.maxItems ?? Infinity;
   const shown = entries.slice(0, max);
   const cut = new Map(shown.map((e, i) => [i + 1, plainText(e.version.contentHtml).length < whole ? [] : passages(e.version.contentHtml)]));
   const describe = shown.map((e, i) => {

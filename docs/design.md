@@ -638,7 +638,7 @@ in `coauthor.json`, the same in both deployments.
   (default: that blyg), a `schedule` (`every` day, week or month, a `day`, a `time`, an
   IANA `timezone`), a `title` template (`{dd} {d} {Mon} {MON} {Month} {yy} {yyyy}` and the
   required `{highlight}`), `quoteWholeUnder` (300), `themeWords` (50), `sections`,
-  `showTime` and `maxItems` (40; later items are listed as links).
+  `showTime` and `maxItems` (no limit by default: every item gets a summary and a quote; with a limit, later items are listed as links).
 - **Period.** From the previous scheduled instant (exclusive) to the latest one at or
   before now (inclusive), computed in the schedule's timezone (`src/schedule.ts`; DST
   holds the wall-clock time).

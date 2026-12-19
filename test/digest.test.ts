@@ -328,3 +328,13 @@ test('a client registered before publish was configured registers again for it',
   assert.match(String(b.studio.registrations.at(-1)!.scope), /owner:publish/);
   assert.match(url.searchParams.get('scope')!, /owner:publish/);
 });
+
+test('every item gets a summary and a quote by default; maxItems moves the rest to Also', async () => {
+  const all = await run();
+  assert.ok(!all.out.markdown!.includes('## Also'));
+  assert.equal((all.out.markdown!.match(/^!\[\[[0-9a-z]{26}\]\]$/gm) ?? []).length, 5);
+  const capped = await run({ maxItems: 2 });
+  const md = capped.out.markdown!;
+  assert.equal((md.match(/^!\[\[[0-9a-z]{26}\]\]$/gm) ?? []).length, 2);
+  assert.match(md, /## Also\n\n(- \[\[[0-9a-z]{26}\]\] \([A-Z][a-z]+day [A-Z][a-z]{2} \d+\)\n){3}/);
+});
