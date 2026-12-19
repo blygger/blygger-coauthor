@@ -4,6 +4,9 @@
 //
 // - `anthropic`: the official SDK, streaming, adaptive thinking, and the server-side
 //   refusal fallback ("default" routing) for current models.
+// - `exe-gateway`: the same adapter pointed at exe.dev's LLM gateway
+//   (https://llm.int.exe.xyz), which any VM on the account reaches with no API key; it
+//   bills the account's Shelley credits at 1.10x list price (measured 2026-12-19).
 // - `claude-code` (local mode only): one headless `claude -p` call per step on the owner's
 //   own plan, with no tools and no MCP servers, in an empty working directory.
 // - `fake`: scripted answers, for tests.
@@ -23,7 +26,14 @@ export type CompletionRequest = {
   maxTokens?: number;
   effort?: 'low' | 'medium' | 'high';
 };
-export type Completion = { text: string; json?: unknown; model: string; usage: { input: number; output: number } };
+export type Completion = {
+  text: string;
+  json?: unknown;
+  model: string;
+  usage: { input: number; output: number };
+  /** Multiplies the list price when the provider charges more (exe-gateway: 1.10). */
+  costFactor?: number;
+};
 export interface Provider {
   readonly name: string;
   readonly model: string;
@@ -61,8 +71,8 @@ export class CostBreaker {
   check(): void {
     if (this.spentToday() >= this.dailyUsd) throw new ModelError(`daily model budget of $${this.dailyUsd.toFixed(2)} is spent; calls resume after midnight UTC`);
   }
-  record(model: string, usage: { input: number; output: number }): number {
-    const cost = costOf(model, usage);
+  record(model: string, usage: { input: number; output: number }, factor = 1): number {
+    const cost = costOf(model, usage) * factor;
     const all = this.store.read() ?? {};
     const day = this.day();
     // Keep a fortnight of history; it is a ledger, not an archive.
@@ -82,7 +92,7 @@ export function metered(p: Provider, breaker: CostBreaker): Provider {
     async complete(req) {
       breaker.check();
       const out = await p.complete(req);
-      breaker.record(out.model, out.usage);
+      breaker.record(out.model, out.usage, out.costFactor);
       return out;
     },
   };
@@ -99,13 +109,24 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** The exe.dev gateway's markup over Anthropic list price, measured 2026-12-19 from its
+ *  `exedev-gateway-cost` header on Haiku, Sonnet and Opus 5.5 (streamed answers carry no
+ *  header, so the breaker uses this factor). */
+export const EXE_GATEWAY_FACTOR = 1.1;
+export const EXE_GATEWAY_URL = 'https://llm.int.exe.xyz';
+
 export class AnthropicProvider implements Provider {
-  readonly name = 'anthropic';
+  readonly name: string;
   private client: Anthropic;
   readonly model: string;
-  constructor(model: string, apiKey: string) {
+  readonly baseURL?: string;
+  private costFactor: number;
+  constructor(model: string, apiKey: string, opts: { baseURL?: string; name?: string; costFactor?: number } = {}) {
     this.model = model;
-    this.client = new Anthropic({ apiKey });
+    this.name = opts.name ?? 'anthropic';
+    this.baseURL = opts.baseURL;
+    this.costFactor = opts.costFactor ?? 1;
+    this.client = new Anthropic({ apiKey, ...(opts.baseURL ? { baseURL: opts.baseURL } : {}) });
   }
   async complete(req: CompletionRequest): Promise<Completion> {
     const stream = this.client.beta.messages.stream({
@@ -126,7 +147,7 @@ export class AnthropicProvider implements Provider {
     if (msg.stop_reason === 'max_tokens') throw new ModelError('the answer was cut off at the token limit');
     const text = msg.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('');
     const usage = { input: msg.usage.input_tokens + (msg.usage.cache_creation_input_tokens ?? 0) + (msg.usage.cache_read_input_tokens ?? 0), output: msg.usage.output_tokens };
-    return { text, json: req.schema ? parseJson(text) : undefined, model: msg.model, usage };
+    return { text, json: req.schema ? parseJson(text) : undefined, model: msg.model, usage, costFactor: this.costFactor };
   }
 }
 
@@ -190,7 +211,7 @@ export class FakeProvider implements Provider {
   }
 }
 
-export type ProviderSpec = { provider: string; model: string; key?: string };
+export type ProviderSpec = { provider: string; model: string; key?: string; baseUrl?: string };
 
 /** Builds the provider for one function from coauthor.json. Keys are read from the
  *  environment variable the config names; `claude-code` is refused outside local mode. */
@@ -199,6 +220,11 @@ export function makeProvider(spec: ProviderSpec, mode: 'host' | 'local', env: No
     const key = (spec.key && env[spec.key]) || env.ANTHROPIC_API_KEY;
     if (!key) throw new ModelError(`no API key: set ${spec.key ?? 'ANTHROPIC_API_KEY'} in the environment`);
     return new AnthropicProvider(spec.model, key);
+  }
+  if (spec.provider === 'exe-gateway') {
+    // No key: exe.dev injects the credential at the network edge for VMs on the account.
+    // The SDK insists on a key, so it sends a placeholder the gateway ignores.
+    return new AnthropicProvider(spec.model, 'exe-gateway', { baseURL: spec.baseUrl ?? EXE_GATEWAY_URL, name: 'exe-gateway', costFactor: EXE_GATEWAY_FACTOR });
   }
   if (spec.provider === 'claude-code') {
     if (mode !== 'local') throw new ModelError('the claude-code provider runs only in local mode (it uses the owner\'s own login)');

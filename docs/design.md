@@ -614,3 +614,14 @@ minutes at most).
 **Not yet:** `run write --materials` (the write job is text only); the `dist/` build for
 an npm-installed command (the wrapper runs `src/*.ts` from a checkout); the UI's idle
 exit; a local grant on venkateshrao, which needs Venkat's consent.
+
+**The exe.dev gateway (same session).** A third provider, `exe-gateway`: the Anthropic
+adapter pointed at `https://llm.int.exe.xyz`, which any VM on the exe.dev account reaches
+with no API key (the "llm" integration is attached to all VMs, and its secret is injected
+at the network edge). It bills the account's Shelley credits. Measured on Haiku, Sonnet
+and Opus 5.5 with the `exedev-gateway-cost` header, the charge is **1.10× Anthropic list
+price**. Streamed answers carry no such header, so the breaker charges list × 1.10. The
+gateway also serves OpenAI, xAI, Google and open models through OpenAI-style APIs, which
+need an adapter not yet written. So the provider choice per deployment is: `anthropic`
+(a key; anywhere), `exe-gateway` (exe.dev VMs), and `claude-code` (local only). Venkat's
+VM moved to the gateway on 2026-12-19, and his local runs stay on `claude-code`.

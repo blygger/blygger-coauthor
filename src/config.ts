@@ -19,7 +19,9 @@ export type BlygConfig = {
   /** Whose byline its drafts carry: the owner's (draft-only grant) until multi-author M5. */
   byline?: 'owner' | 'agent';
 };
-export type ModelConfig = { provider: string; model: string; key?: string };
+/** `provider` is `anthropic` (needs `key`), `exe-gateway` (exe.dev VMs, no key; optional
+ *  `baseUrl`) or `claude-code` (local mode only). */
+export type ModelConfig = { provider: string; model: string; key?: string; baseUrl?: string };
 export type Config = {
   agent: { host: string; reference?: string };
   blygs: BlygConfig[];
