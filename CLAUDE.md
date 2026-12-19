@@ -49,15 +49,21 @@ This runs as `exedev` from its own checkout, because `/srv/coauthor` is closed t
 
 ## Running
 
-- **Local:** `BLYG_FOLDER=../../Publishing/vgr-blyg npm run local`, then open the printed
-  link (single use). State goes to `~/.local/state/coauthor/` (override with
-  `COAUTHOR_STATE`). Model calls use `local.models` (Venkat's: `claude-code`, Sonnet).
+- **Local (the `coauthor` command, C6b):** `bin/coauthor` runs `src/cli.ts` on demand and
+  exits; no service, no cron or launchd. With `BLYG_FOLDER` set (or `--folder`):
+  `coauthor grant` once (loopback consent, client "coauthor (local)"), then
+  `coauthor run inbox <entry> [--instructions …]`, `run write --brief PATH`,
+  `run copyedit --item ID`, `coauthor inbox`, `coauthor status`, or `coauthor ui` for the
+  chat and queue (was `npm run local`, which still works). Local mode reads the folder as
+  it is on disk (no `git pull`). State goes to `~/.local/state/coauthor/` (override with
+  `COAUTHOR_STATE`). Model calls use `local.models` (Venkat's: `claude-code`, Sonnet), so
+  they bill the owner's plan through headless `claude -p`. Exit 0 means a draft exists.
 - **Host:** the service needs `COAUTHOR_PASSWORD_HASH` in `/srv/coauthor/.env`
   (`npm run hash-password`). `provision.sh` now runs `npm ci --omit=dev`.
 
 ## Layout
 
-`src/server.ts` routes; `src/auth.ts` sessions; `src/coauthor.ts` runtime and chat;
+`src/cli.ts` the local `coauthor` command; `src/server.ts` routes and `serve()`; `src/auth.ts` sessions; `src/coauthor.ts` runtime and chat;
 `src/tickets.ts` queue and worker; `src/jobs.ts` the `write` and `copyedit` templates and
 their structure checks; `src/inbox.ts` the `inbox` job (pull, polish, number/media/comment
 checks, image upload); `src/context.ts` the system prompt layers; `src/blyg.ts` the studio

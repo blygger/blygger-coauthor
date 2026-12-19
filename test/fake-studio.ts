@@ -18,6 +18,7 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
   const refresh = new Map<string, { clientId: string; scope: string[] }>();
   const access = new Map<string, string[]>();
   const counts = { register: 0, refresh: 0, token: 0 };
+  const registrations: Array<Record<string, unknown>> = [];
   let grantExpires = 0;
   const items = new Map<string, FakeItem>();
   const writes: Array<{ method: string; id: string; contentMd: string }> = [];
@@ -58,6 +59,7 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
     if (path === ISSUER + '/oauth2/register' && req.method === 'POST') {
       counts.register++;
       const body = (await req.json()) as { redirect_uris: string[]; token_endpoint_auth_method: string };
+      registrations.push(body);
       const id = randomUUID(), secret = randomUUID();
       clients.set(id, { secret, redirectUris: body.redirect_uris });
       return Response.json({ client_id: id, client_secret: secret, redirect_uris: body.redirect_uris }, { status: 201 });
@@ -171,5 +173,5 @@ export function fakeStudio(opts: { version?: string; generator?: string; title?:
     return full;
   }
 
-  return { fetch: fetchFn, consent, counts, items, writes, uploads, seed };
+  return { fetch: fetchFn, consent, counts, registrations, items, writes, uploads, seed };
 }

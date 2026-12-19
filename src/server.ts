@@ -298,13 +298,16 @@ export function monitorGrants(app: App, everyMs = 6 * 3600 * 1000) {
   return setInterval(check, everyMs).unref();
 }
 
-if (import.meta.main) {
-  const mode: 'host' | 'local' = process.argv.includes('--local') || process.env.COAUTHOR_MODE === 'local' ? 'local' : 'host';
-  // Local state lives outside Dropbox and outside the blyg folder (design §3.4).
-  const dataDir = mode === 'local'
+/** Where state lives: outside Dropbox and the blyg folder in local mode (design §3.4). */
+export function stateDir(mode: 'host' | 'local'): string {
+  return mode === 'local'
     ? (process.env.COAUTHOR_STATE ?? join(homedir(), '.local', 'state', 'coauthor'))
     : join(process.env.COAUTHOR_ROOT ?? process.cwd(), 'data');
-  const folder = process.env.BLYG_FOLDER ?? '';
+}
+
+/** Starts the service: the VM's `npm start`, or the local web UI (`coauthor ui`). */
+export function serve(mode: 'host' | 'local', folder = process.env.BLYG_FOLDER ?? '') {
+  const dataDir = stateDir(mode);
   let config: Config | undefined;
   let configError: string | undefined;
   try {
@@ -320,8 +323,13 @@ if (import.meta.main) {
   const app = createApp({ config, configError, dataDir, mode, folder, auth, publicBase: mode === 'local' ? `http://127.0.0.1:${LOCAL_PORT}` : undefined });
   monitorGrants(app);
   app.coauthor?.worker.start();
-  createServer(handler(app)).listen(port, host, () => {
+  const server = createServer(handler(app)).listen(port, host, () => {
     console.log(`coauthor ${pkg.version} (${mode}) listening on ${host}:${port}`);
     if (mode === 'local') console.log(`open: http://127.0.0.1:${port}/app#t=${auth.startToken}`);
   });
+  return { app, server, auth };
+}
+
+if (import.meta.main) {
+  serve(process.argv.includes('--local') || process.env.COAUTHOR_MODE === 'local' ? 'local' : 'host');
 }

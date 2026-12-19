@@ -102,21 +102,43 @@ export class Coauthor {
     return { ...k, provider: this.provider(fn), log };
   }
 
-  private async runTicket(t: Ticket, log: (s: string) => void) {
+  /** Runs one job to completion: the studio check, the context, the job. Used by the
+   *  ticket worker and by the one-shot command (`coauthor run`). */
+  async runJob(blyg: string, input: TicketInput, log: (s: string) => void): Promise<{ result: import('./jobs.ts').JobResult; cost: number }> {
     // The studio contract (design §3.2): refuse a node older than this release supports.
-    const studio = await checkStudio(findBlyg(this.opts.config, t.blyg).origin, this.opts.fetch);
+    const studio = await checkStudio(findBlyg(this.opts.config, blyg).origin, this.opts.fetch);
     if (!studio.ok) throw new Error(studio.reason);
     const before = this.breaker.spentToday();
-    const ctx = await this.context(t.blyg, t.input.kind, log);
+    const ctx = await this.context(blyg, input.kind, log);
     log(`context: ${ctx.facts.title}, studio ${ctx.facts.studio ?? 'unknown'}, ${ctx.voice.length ? `voice from ${ctx.voice.map(v => v.path).join(', ')}` : 'default voice (no voice file yet)'}, model ${ctx.provider.model}`);
-    const result = t.input.kind === 'copyedit'
-      ? await runCopyedit(ctx, { itemId: t.input.itemId, mode: t.input.mode })
-      : t.input.kind === 'inbox'
-        ? await runInbox({ ...ctx, folder: this.opts.folder }, { name: t.input.name, instructions: t.input.instructions })
-        : await runWrite(ctx, { prompt: t.input.prompt, notes: t.input.notes, kind: t.input.postKind });
-    const cost = this.breaker.spentToday() - before;
-    this.say(this.report(t, result), t.id);
-    return { result, cost };
+    const result = input.kind === 'copyedit'
+      ? await runCopyedit(ctx, { itemId: input.itemId, mode: input.mode })
+      : input.kind === 'inbox'
+        ? await runInbox({ ...ctx, folder: this.opts.folder, pull: this.opts.mode === 'host' }, { name: input.name, instructions: input.instructions })
+        : await runWrite(ctx, { prompt: input.prompt, notes: input.notes, kind: input.postKind });
+    return { result, cost: this.breaker.spentToday() - before };
+  }
+
+  /** Runs a job now, outside the worker, and records it as a ticket so the web UI's
+   *  queue shows it. Throws on failure, after recording it. */
+  async runNow(blyg: string, input: TicketInput, caller: string, onLog: (s: string) => void = () => {}): Promise<Ticket> {
+    findBlyg(this.opts.config, blyg);
+    const t = this.queue.add(blyg, input, caller);
+    this.queue.update(t.id, x => { x.status = 'running'; });
+    try {
+      const { result, cost } = await this.runJob(blyg, input, s => { this.queue.log(t.id, s); onLog(s); });
+      return this.queue.update(t.id, x => { x.status = 'done'; x.result = result; x.cost = cost; })!;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.queue.update(t.id, x => { x.status = 'failed'; x.error = message; });
+      throw e;
+    }
+  }
+
+  private async runTicket(t: Ticket, log: (s: string) => void) {
+    const out = await this.runJob(t.blyg, t.input, log);
+    this.say(this.report(t, out.result), t.id);
+    return out;
   }
 
   private report(t: Ticket, r: import('./jobs.ts').JobResult): string {

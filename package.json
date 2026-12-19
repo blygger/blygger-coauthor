@@ -17,7 +17,8 @@
     "hash-password": "node src/auth.ts",
     "test": "node --test test/*.test.ts",
     "test:live": "COAUTHOR_LIVE=1 node --test test/live.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "coauthor": "node src/cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.19.0"

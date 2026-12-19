@@ -102,10 +102,12 @@ const INBOX_SCHEMA = {
   properties: { kind: { type: 'string', enum: ['fragment', 'thread'] }, contentMd: { type: 'string' }, links: strings, questions: strings, summary: { type: 'string' } },
 };
 
-export async function runInbox(ctx: JobContext & { folder: string }, input: { name: string; instructions: string }): Promise<JobResult> {
+export async function runInbox(ctx: JobContext & { folder: string; pull?: boolean }, input: { name: string; instructions: string }): Promise<JobResult> {
   const { client, provider } = ctx;
   if (!INBOX_NAME.test(input.name)) throw new JobError(`"${input.name}" is not an inbox entry name`);
-  ctx.log(await refreshFolder(ctx.folder));
+  // Host mode pulls its read-only checkout; local mode reads the owner's folder as it is
+  // on disk and never touches it (design §3.4).
+  ctx.log(ctx.pull === false ? 'read the blyg folder as it is on disk (local mode, no pull)' : await refreshFolder(ctx.folder));
   const dir = join(ctx.folder, 'inbox', input.name);
   const postPath = join(dir, 'post.md');
   if (!existsSync(postPath)) {

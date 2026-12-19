@@ -1,0 +1,6 @@
+#!/bin/sh
+# The `coauthor` command in local mode (docs/design.md §3.4), run from this checkout.
+# Link it onto your PATH, for example: ln -s "$PWD/bin/coauthor" ~/.local/bin/coauthor
+# Needs Node 22.18 or later (it runs src/*.ts directly by type stripping).
+here=$(dirname "$(realpath "$0")")
+exec node "$here/../src/cli.ts" "$@"

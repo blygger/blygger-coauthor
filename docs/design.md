@@ -598,3 +598,19 @@ Video waits on the studio (ROADMAP row 190); publishing stays the owner's (Fable
 venkateshrao, and the VM needs the deploy and a password); revise (§6.3), MCP (C4), the
 CLI (C6b), media (C5), the ledger (C7), notifications.
 
+## 14. Session 103: the local `coauthor` command (C6b, first cut)
+
+Venkat asked (2026-12-19) for a local version of the publishing agent, the same as the VM
+one except that it uses headless Claude and runs on demand, with no cron or launchd.
+
+**Built:** `src/cli.ts` behind `bin/coauthor`: `run inbox|write|copyedit`, `inbox`,
+`grant`, `status`, `ui`. `run` calls the same jobs as the VM's ticket worker through
+`Coauthor.runJob`, and records each run as a ticket (caller `cli`), so `coauthor ui` shows
+it. Exit status is 0 when a draft exists. Local mode no longer pulls the blyg folder,
+because it is the owner's working copy. The local grant registers as `coauthor (local)`
+on the loopback callback, and `grant` listens only until the studio redirects back (ten
+minutes at most).
+
+**Not yet:** `run write --materials` (the write job is text only); the `dist/` build for
+an npm-installed command (the wrapper runs `src/*.ts` from a checkout); the UI's idle
+exit; a local grant on venkateshrao, which needs Venkat's consent.

@@ -105,7 +105,8 @@ export class Grant {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
-        client_name: 'coauthor',
+        // A loopback callback is the local one-shot command's own registration (§3.4).
+        client_name: isLoopback(this.redirectUri) ? 'coauthor (local)' : 'coauthor',
         client_uri: 'https://github.com/blygger/blygger-coauthor',
         redirect_uris: [this.redirectUri],
         grant_types: ['authorization_code', 'refresh_token'],
@@ -248,4 +249,10 @@ export class Grant {
       lastError: state.lastError ?? null,
     };
   }
+}
+
+/** True for a callback on 127.0.0.1, ::1 or localhost. */
+export function isLoopback(uri: string): boolean {
+  const host = new URL(uri).hostname;
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
 }
