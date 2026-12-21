@@ -19,8 +19,9 @@ changing anything. The build order is its §12.
   brings reports back.
 - **The studio grant is `owner:read owner:draft`,** plus `owner:publish` only on a blyg
   with a digest configured `publish: true` (Venkat, 2026-12-19: digests publish
-  themselves). Nothing else publishes. Never add manage or private scopes, or another
-  publishing job, without Venkat.
+  themselves). Nothing else publishes. `owner:manage` is allowed for hopper membership
+  only (Venkat, 2026-12-21; `docs/design.md` § blyg markup to-do). Never use it for anything
+  else, and never add private scopes or another publishing job, without Venkat.
 - **Rephrasings are generation (#115).** In `auto` mode they are written as `impyrt`
   spans, and are never undisclosed.
 - **Autonomous model calls need the daily cost circuit breaker** (exe.dev policy 7),

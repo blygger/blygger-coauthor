@@ -549,11 +549,13 @@ before publishing. The job should do the conversion itself:
   own initiative** when an item plainly belongs to an existing hopper. For example, every
   phyint lab notebook goes into Physical Intelligence. The afternoon post
   `1eqpg8gy8qbrk666s0enz6ry6y` was left out until it was added by hand. Today a hopper
-  request only shows up as a question. **Open before building:** `addHopperItem` is a
-  manage operation, and the grant is `owner:read owner:draft` (plus `owner:publish` for
-  digests). Adding hoppers needs Venkat's yes on a scope, either a manage scope or a
-  narrower hopper scope proposed to the studio. Until then, coauthor could put the hopper
-  choice where the publisher will act on it. Initiative should be limited to existing
+  request only shows up as a question. **Decided (Venkat, blygger session 105,
+  2026-12-21): coauthor may request `owner:manage`.** `addHopperItem` is a manage
+  operation, and the grant was `owner:read owner:draft` (plus `owner:publish` for
+  digests); no narrower hopper scope is needed. `owner:manage` also covers settings,
+  subscriptions, signals, collections and moderation, so coauthor's own code must use it
+  for hopper membership only (add, and remove what it added) until Venkat widens that.
+  Adding the scope needs a re-consent on each blyg, which is Venkat's step. Initiative should be limited to existing
   hoppers (never creating one), and coauthor should report what it added.
 - **Seen on the same post:** the first polish (ticket `t-e71e1969`) changed a date
   ("20 Dec 2026") and was refused by the number check. A conversion step that touches
