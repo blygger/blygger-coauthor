@@ -116,6 +116,9 @@ export class Grant {
         // A loopback callback is the local one-shot command's own registration (§3.4).
         client_name: isLoopback(this.redirectUri) ? 'coauthor (local)' : 'coauthor',
         client_uri: 'https://github.com/blygger/blygger-coauthor',
+        // RFC 8252: an http loopback callback is a native client's. Studios on better-auth
+        // 1.7 default dynamic registrations to `web`, which refuses loopback redirects.
+        application_type: isLoopback(this.redirectUri) ? 'native' : 'web',
         redirect_uris: [this.redirectUri],
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
