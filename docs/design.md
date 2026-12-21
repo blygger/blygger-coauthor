@@ -544,9 +544,17 @@ before publishing. The job should do the conversion itself:
   retype it. `POST /preview` must resolve the selector. If it doesn't, the quote falls back
   to `[[id]]` and a question is asked.
 - **Plain URLs to item pages** become `[[id | text]]`.
-- **What the brief asks for at publish time** (for example a hopper tag such as
-  `physical-intelligence`) should be carried out, or at least recorded where the
-  publisher will act on it, when the grant allows. Today it only shows up as a question.
+- **Hoppers** (Venkat, session 105): coauthor should **act on hopper requests** in a brief
+  or the instructions ("tag for physical-intelligence"), and **add items to hoppers on its
+  own initiative** when an item plainly belongs to an existing hopper. For example, every
+  phyint lab notebook goes into Physical Intelligence. The afternoon post
+  `1eqpg8gy8qbrk666s0enz6ry6y` was left out until it was added by hand. Today a hopper
+  request only shows up as a question. **Open before building:** `addHopperItem` is a
+  manage operation, and the grant is `owner:read owner:draft` (plus `owner:publish` for
+  digests). Adding hoppers needs Venkat's yes on a scope, either a manage scope or a
+  narrower hopper scope proposed to the studio. Until then, coauthor could put the hopper
+  choice where the publisher will act on it. Initiative should be limited to existing
+  hoppers (never creating one), and coauthor should report what it added.
 - **Seen on the same post:** the first polish (ticket `t-e71e1969`) changed a date
   ("20 Dec 2026") and was refused by the number check. A conversion step that touches
   attribution lines must keep their numbers, or remove them deliberately as part of the
