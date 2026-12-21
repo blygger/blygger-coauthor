@@ -529,6 +529,29 @@ Every write the agent makes is recorded on the host:
 A ROADMAP row is added when C0 starts: area `studio` until the repository exists, then
 its own.
 
+### To do: blyg markup for blyg-unaware drafts (Venkat, session 105, 2026-12-20)
+
+Drafts from other agents (the phyint lab agent first) are written in plain markdown by
+writers who don't know blyg syntax. **Adding the blygger markup is coauthor's job**, not
+the drafting agent's. The pack-B lab post (`67rbbtt7xs93qv478xrpj90xm4`) quoted the
+afternoon post as a pasted `> …` blockquote with a `— [title](url)` attribution line.
+The `inbox` job kept it as written and only asked about it, so it was converted by hand
+before publishing. The job should do the conversion itself:
+
+- **A pasted quote of a blyg item** (a blockquote whose attribution links to an item page
+  on this or a subscribed blyg) becomes `![[id]]` followed by `> passage`. Code copies the
+  passage from the item's own text, as the digest does (§15), and never has the model
+  retype it. `POST /preview` must resolve the selector. If it doesn't, the quote falls back
+  to `[[id]]` and a question is asked.
+- **Plain URLs to item pages** become `[[id | text]]`.
+- **What the brief asks for at publish time** (for example a hopper tag such as
+  `physical-intelligence`) should be carried out, or at least recorded where the
+  publisher will act on it, when the grant allows. Today it only shows up as a question.
+- **Seen on the same post:** the first polish (ticket `t-e71e1969`) changed a date
+  ("20 Dec 2026") and was refused by the number check. A conversion step that touches
+  attribution lines must keep their numbers, or remove them deliberately as part of the
+  conversion, in a way the number check knows about.
+
 ## 13. Session 98: the chat, the queue and the two templates
 
 Venkat asked (2026-12-09) for a rudimentary chat interface that runs on localhost or behind
