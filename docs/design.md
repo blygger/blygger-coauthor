@@ -83,7 +83,7 @@ vgr-blyg/
   inbox/<slug>/       work dropped by the owner or other agents: brief.md plus small materials
   jobs/<job-id>.md    reports pulled back by the CLI: what was done, draft link, ledger lines
   .gitignore          large media (video, audio) and .env
-  .env                Dropbox-ignored and gitignored: the local CLI's caller token only
+  .env                gitignored: the local CLI's caller token only
 ```
 
 - **Credentials never enter git.**
@@ -91,7 +91,8 @@ vgr-blyg/
   - The values live in the agent host's `.env` (`chmod 600`) and in `Code/.env.keys`.
   - The studio OAuth grant belongs to the agent and lives only on the host.
   - The folder's own `.env` holds the one caller token the local CLI uses. It is
-    Dropbox-ignored (security policy Rule 6).
+    gitignored. (Policy changed 2026-12-24: it no longer needs the Dropbox ignore;
+    Dropbox sync is an accepted risk, security policy Rule 6.)
 - **Other agents** have two ways in:
   - call the agent directly (§8)
   - when they work on the same machine and the host is unreachable, write
