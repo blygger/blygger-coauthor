@@ -21,7 +21,7 @@
     "coauthor": "node src/cli.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.19.0"
+    "@anthropic-ai/sdk": "1.25.0"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
